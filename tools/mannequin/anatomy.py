@@ -835,7 +835,7 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
     thin, deep = meeting(joined)
     # The lines come and go a little, as if drawn by hand.
     x, y, z = np.moveaxis(hit[..., :3], -1, 0)
-    pressure = .22 + .78 * smoothstep(-.55, .45, np.sin(x * 43 + 1.7 * np.sin(z * 31)) * np.sin(z * 38 + 1.3 * np.sin(y * 41)))
+    pressure = .10 + .90 * smoothstep(-.55, .45, np.sin(x * 43 + 1.7 * np.sin(z * 31)) * np.sin(z * 38 + 1.3 * np.sin(y * 41)))
     line = (1 - np.clip(sharp / .85, 0, 1)) ** 1.5 * np.where(hit[..., 3] > 0, pressure, .6) * blur(thin[tidy, close], 4)
     crease = (1 - np.clip(wide, 0, 1)) ** 1.6 * blur(deep[ruler, far], 6) * (.45 + .55 * pressure)
 
@@ -900,7 +900,7 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
 
 
 # How much rounder some muscles stand than the rest.
-FULLER = {"pectoralis": 3.1, "latissimus": 1.25, "deltoid": 1.15, "gluteus maximus": .6, "trapezius": .8, "abdominis": 1.1, "oblique": .5,
+FULLER = {"pectoralis": 3.1, "latissimus": 1.25, "deltoid": .75, "triceps": .75, "gluteus maximus": .35, "trapezius": .8, "abdominis": 1.1, "oblique": .5,
           "extensor": .7, "flexor": .7, "sternocleidomastoid": .7}
 
 
@@ -937,6 +937,7 @@ def limit(height):
     return np.where(height > 0, .0032 * np.tanh(height / .0032), .0042 * np.tanh(height / .0042))
 
 
+EVEN = .35  # plain skin's value in the map of hollows and ridges
 GAP = .0065  # deeper than this is a place the atlas leaves empty, not a groove
 
 
@@ -953,7 +954,7 @@ def bridge(height, average):
 
 
 def maps(result):
-    """The height map, and how dark each spot is for lying in a groove. Both reach past the seams."""
+    """The height map, and how dark each spot is: EVEN on plain skin, more in a hollow, less on a ridge. Both reach past the seams."""
     inside = result["inside"].astype(np.float32)
     depth = bridge(np.where(result["inside"], result["height"], np.nan), lambda values, step: blur(values, (40, 14, 5)[step]))
     base = SHAPE * limit(depth) + BELLY * (result["swell"] - .4) + trunk(result["own"], blur(result["flank"], 14))
@@ -965,7 +966,9 @@ def maps(result):
     fade = np.where(inside > 0, result["fade"], blur(result["fade"] * inside, 3) / np.maximum(blur(inside, 3), 1e-3))
     height = blur(filled.astype(np.float32), 7) - CREASE * result["crease"] - LINE * result["line"] - FIBRE * result["fibre"]
     dark = np.clip(.38 * result["line"] + .34 * result["crease"] + .30 * result["fibre"], 0, 1)
-    return (height * fade).astype(np.float32), (dark * fade).astype(np.float32)
+    height = (height * fade).astype(np.float32)
+    hollow = np.clip((blur(height, 26) - height) / .0022, -1, 1)
+    return height, np.clip(EVEN + .55 * dark * fade + .25 * hollow, 0, 1).astype(np.float32)
 
 
 def mainland(values, links, share=.12):
