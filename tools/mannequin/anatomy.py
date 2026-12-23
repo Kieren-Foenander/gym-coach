@@ -237,8 +237,8 @@ def fibre_sheets(skin):
     # Latissimus dorsi: a fan from the armpit to the spine, the small of the back and the crest of the
     # hip. Its flesh stops at a slant above the lumbar fascia.
     across, along = 260, 200
-    origin = curve([(.004, .05, 1.165), (.010, .05, 1.105), (.036, .05, 1.045), (.070, .05, .995), (.104, .040, .965),
-                    (.138, -.01, .975)], across)
+    origin = curve([(.004, .05, 1.165), (.010, .05, 1.105), (.026, .05, 1.030), (.052, .05, .965), (.088, .045, .925),
+                    (.136, -.005, .945)], across)
     bow = curve([(.095, .05, 1.205), (.100, .05, 1.165), (.110, .05, 1.125), (.128, .035, 1.085), (.145, .01, 1.070),
                  (.152, -.035, 1.070)], across)
     armpit = curve([(.158, .012, 1.232), (.160, .008, 1.225), (.162, .002, 1.220), (.163, -.008, 1.216), (.164, -.020, 1.214),
@@ -707,13 +707,10 @@ def settle(owner, links, count):
 
 
 def split(owned, hit, joined):
-    """Cuts the rectus into its packs, and the serratus into the fingers that show between the ribs."""
+    """Cuts the rectus into its packs."""
     result, extra = owned.copy(), len(joined)
     for side in ("left", "right"):
-        for name, value, cuts in (
-            ("rectus abdominis", hit[..., 2] - .10 * np.abs(hit[..., 0]), np.array([.960, 1.022, 1.086])),
-            ("serratus anterior", hit[..., 2] + .55 * hit[..., 1], np.arange(.90, 1.30, .026)),
-        ):
+        for name, value, cuts in (("rectus abdominis", hit[..., 2] - .10 * np.abs(hit[..., 0]), np.array([.960, 1.022, 1.086])),):
             index = joined.index(f"{side} {name}")
             mine = owned == index
             result[mine] = extra + np.searchsorted(cuts, value[mine])
@@ -745,11 +742,14 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
         return ruler, clear
 
     owned = np.where(inside, owned, -1)
-    tidy, _ = borders(owned, 7)
+    tidy, _ = borders(owned, 10)
     tidy = np.where(inside, tidy, -1)
     tidy, sharp = borders(tidy, 3)
     _, wide = borders(np.where(inside, tidy, -1), 10)
-    line = (1 - np.clip(sharp / .85, 0, 1)) ** 1.5
+    # The lines come and go a little, as if drawn by hand.
+    x, y, z = np.moveaxis(hit[..., :3], -1, 0)
+    pressure = .72 + .28 * np.sin(x * 61 + 1.7 * np.sin(z * 37)) * np.sin(z * 47 + 1.3 * np.sin(y * 53))
+    line = (1 - np.clip(sharp / .85, 0, 1)) ** 1.5 * np.where(hit[..., 3] > 0, pressure, .8)
     crease = (1 - np.clip(wide, 0, 1)) ** 1.6
 
     fibre = np.zeros(owned.shape, np.float32)

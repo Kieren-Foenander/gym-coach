@@ -34,9 +34,9 @@ import anatomy  # noqa: E402
 SHAPE = {"gender": 1.0, "age": 0.5, "muscle": 1.0, "weight": 0.6, "proportions": 1.0}
 # Bulk on top of the shape above, from MakeHuman's own detail sliders. {} is each side.
 BULK = {
-    "torso-muscle-pectoral-incr": 0.9, "torso-muscle-dorsi-incr": 0.8, "torso-vshape-incr": 0.6, "measure-waist-circ-decr": 0.25,
+    "torso-muscle-pectoral-incr": 1.2, "torso-muscle-dorsi-incr": 0.8, "torso-vshape-incr": 0.6, "measure-waist-circ-decr": 0.25,
     "{}-upperarm-muscle-incr": 0.8, "{}-upperarm-shoulder-muscle-incr": 0.8, "{}-lowerarm-muscle-incr": 0.5,
-    "{}-upperleg-muscle-incr": 0.6, "{}-lowerleg-muscle-incr": 0.5, "buttocks-volume-incr": 0.2,
+    "{}-upperleg-muscle-incr": 0.6, "{}-lowerleg-muscle-incr": 0.5,
 }
 HIP_HEIGHT = 0.87  # the hip joints' height the exercise specs are written for
 GREY = (0.262, 0.290, 0.296)
@@ -933,14 +933,14 @@ def figure_material(muscles):
     links.new(pigment.outputs[0], mix.inputs["B"])
     links.new(glow, mix.inputs["Factor"])
     # Dark lines where one muscle meets the next.
-    shade = maths("SUBTRACT", 1, maths("MULTIPLY", maths("MULTIPLY", texture("muscle grooves", muscles["sunken"], 8), carved), 0.42))
+    shade = maths("SUBTRACT", 1, maths("MULTIPLY", maths("MULTIPLY", texture("muscle grooves", muscles["sunken"], 8), carved), 0.38))
     darken = nodes.new("ShaderNodeVectorMath")
     darken.operation = "SCALE"
     links.new(mix.outputs["Result"], darken.inputs[0])
     links.new(shade, darken.inputs["Scale"])
     links.new(darken.outputs["Vector"], shader.inputs["Base Color"])
     links.new(pigment.outputs[0], shader.inputs["Emission Color"])
-    links.new(maths("MULTIPLY", glow, 0.03), shader.inputs["Emission Strength"])
+    links.new(maths("MULTIPLY", maths("MULTIPLY", glow, shade), 0.16), shader.inputs["Emission Strength"])
     return material
 
 
@@ -951,7 +951,7 @@ def studio():
     nodes, links = world.node_tree.nodes, world.node_tree.links
     gradient = nodes.new("ShaderNodeValToRGB")
     gradient.color_ramp.elements[0].position = 0.30
-    gradient.color_ramp.elements[0].color = (0.13, 0.135, 0.14, 1)
+    gradient.color_ramp.elements[0].color = (0.22, 0.228, 0.235, 1)
     gradient.color_ramp.elements[1].position = 0.80
     gradient.color_ramp.elements[1].color = (0.62, 0.64, 0.65, 1)
     coordinates = nodes.new("ShaderNodeTexCoord")
@@ -988,8 +988,8 @@ def stage():
     rig = bpy.data.objects.new("lights", None)
     scene.collection.objects.link(rig)
     for name, energy, location, size in (
-        ("key", 210, (-0.9, -1.3, 4.2), 2.6),
-        ("fill", 14, (3.0, -1.8, 1.8), 4.0),
+        ("key", 180, (-0.9, -1.3, 4.2), 2.6),
+        ("fill", 22, (3.0, -1.8, 1.8), 4.0),
         ("rim", 90, (0.8, 2.6, 3.4), 2.2),
     ):
         light = bpy.data.lights.new(name, "AREA")

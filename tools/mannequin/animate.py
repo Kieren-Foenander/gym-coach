@@ -6352,6 +6352,32 @@ def use_gpu():
     print("No graphics card found; rendering on the processor")
 
 
+def look_at_grip(hand, distance):
+    """Turns the close-up round the hand, no further than needed, until neither body nor equipment hides it."""
+    camera, target = scene.camera, head(hand).lerp(bones[hand].tail, .5)
+    camera.animation_data_clear()
+    straight = scene["close_up"] if "close_up" in scene else camera.matrix_world.to_3x3() @ Vector((0, 0, 1))
+    scene["close_up"] = straight
+    straight = Vector(straight)
+    graph = bpy.context.evaluated_depsgraph_get()
+    best = None
+    for rise in (0, 20, -20, 40):
+        for turn in (0, 25, -25, 50, -50, 75, -75, 100, -100, 130, -130, 160, -160, 180):
+            view = Matrix.Rotation(math.radians(turn), 3, "Z") @ straight
+            side = view.cross(Vector((0, 0, 1))).normalized()
+            view = Matrix.Rotation(math.radians(rise), 3, side) @ view
+            if view.z < -.35 or view.z > .9:
+                continue
+            up = side.cross(view)
+            hidden = sum(scene.ray_cast(graph, target + side * a + up * b + view * .09, view, distance=distance - .09)[0]
+                         for a, b in ((0, 0), (.05, 0), (-.05, 0), (0, .05), (0, -.05)))
+            cost = hidden * 100 + abs(turn) + abs(rise)
+            if best is None or cost < best[0]:
+                best = cost, view
+    camera.location = target + best[1] * distance
+    camera.rotation_euler = best[1].to_track_quat("Z", "Y").to_euler()
+
+
 def ready_to_render():
     """Renders the shadows on the floor on their own and lays the figure over them.
 
@@ -6440,6 +6466,7 @@ def main():
             camera.location = target + back * focus_distance
             camera.keyframe_insert("location", frame=frame)
     palette = "--palette" in sys.argv
+    seek = sheet and focus and focus.endswith("Hand") and angle is None
     if sheet or palette:
         scene.render.resolution_percentage = 100 if focus or palette else 50
         frames = spec.get("frames", 96)
@@ -6448,6 +6475,8 @@ def main():
         for index, pigment in enumerate(pigments):
             at = 0.25 if palette else index / 4
             scene.frame_set(min(frames, 1 + round(at * frames)))
+            if seek:
+                look_at_grip(focus, focus_distance)
             if palette:
                 silver.node_tree.nodes["Muscle pigment"].outputs[0].default_value = (*silver["pigments"][pigment], 1)
                 print("PIGMENT", pigment)
