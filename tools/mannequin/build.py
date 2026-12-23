@@ -33,7 +33,7 @@ import anatomy  # noqa: E402
 
 SHAPE = {"gender": 1.0, "age": 0.5, "muscle": 1.0, "weight": 0.6, "proportions": 1.0}
 HIP_HEIGHT = 0.87  # the hip joints' height the exercise specs are written for
-GREY = (0.315, 0.335, 0.345)
+GREY = (0.215, 0.230, 0.238)
 # Linear RGB of a worked muscle.
 PIGMENTS = {
     "Ember": (0.66, 0.070, 0.050),
@@ -194,6 +194,16 @@ def plain_head(human, joints):
     """Smooths the face and ears into a plain head. The back of the skull, which touches benches, stays."""
     mesh = bmesh.new()
     mesh.from_mesh(human.data)
+    # Scraps of the mouth that are not joined to the skin.
+    skin, edge = {max(mesh.verts, key=lambda v: v.co.z)}, []
+    edge.extend(skin)
+    while edge:
+        for link in edge.pop().link_edges:
+            for vertex in link.verts:
+                if vertex not in skin:
+                    skin.add(vertex)
+                    edge.append(vertex)
+    bmesh.ops.delete(mesh, geom=[v for v in mesh.verts if v not in skin], context="VERTS")
     bmesh.ops.holes_fill(mesh, edges=[e for e in mesh.edges if e.is_boundary], sides=0)
     original = BVHTree.FromBMesh(mesh)
     top = joints["HeadTop_End"].z
@@ -921,7 +931,7 @@ def figure_material(muscles):
     links.new(shade, darken.inputs["Scale"])
     links.new(darken.outputs["Vector"], shader.inputs["Base Color"])
     links.new(pigment.outputs[0], shader.inputs["Emission Color"])
-    links.new(maths("MULTIPLY", glow, 0.07), shader.inputs["Emission Strength"])
+    links.new(maths("MULTIPLY", glow, 0.03), shader.inputs["Emission Strength"])
     return material
 
 
@@ -932,9 +942,9 @@ def studio():
     nodes, links = world.node_tree.nodes, world.node_tree.links
     gradient = nodes.new("ShaderNodeValToRGB")
     gradient.color_ramp.elements[0].position = 0.30
-    gradient.color_ramp.elements[0].color = (0.34, 0.345, 0.35, 1)
+    gradient.color_ramp.elements[0].color = (0.25, 0.255, 0.26, 1)
     gradient.color_ramp.elements[1].position = 0.80
-    gradient.color_ramp.elements[1].color = (0.74, 0.75, 0.76, 1)
+    gradient.color_ramp.elements[1].color = (0.66, 0.67, 0.68, 1)
     coordinates = nodes.new("ShaderNodeTexCoord")
     split = nodes.new("ShaderNodeSeparateXYZ")
     height = nodes.new("ShaderNodeMapRange")
@@ -969,7 +979,7 @@ def stage():
     rig = bpy.data.objects.new("lights", None)
     scene.collection.objects.link(rig)
     for name, energy, location, size in (
-        ("key", 120, (-2.0, -2.4, 3.6), 2.4),
+        ("key", 170, (-2.0, -2.4, 3.6), 2.4),
         ("fill", 22, (3.0, -1.8, 1.8), 4.0),
         ("rim", 60, (1.0, 2.8, 3.0), 2.5),
     ):

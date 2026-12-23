@@ -519,7 +519,8 @@ def cached(body, rig, folder, store):
         height, sunken = maps(result)
         masks = {f"muscle:{name}": mask.astype(np.float32) for name, mask in outlines(result).items()}
         relief = bridge(result["vertex_height"], lambda values, step: spread(values, result["links"], (160, 40, 8)[step]))
-        relief = (limit(relief) * result["keep"]).astype(np.float32)
+        relief = spread(limit(relief), result["links"], 4)  # the points are too few for a crisp edge; the map has those
+        relief = ((relief + result["vertex_swell"]) * result["keep"]).astype(np.float32)
         os.makedirs(store, exist_ok=True)
         partial = f"{path}.{os.getpid()}.npz"
         np.savez_compressed(partial, relief=relief, height=np.round((height / .012 + .5) * 65535).astype(np.uint16),
@@ -585,7 +586,7 @@ def carve(body, rig, folder):
     axis = (wrist - elbow) / np.linalg.norm(wrist - elbow)
     reach = (np.abs(plain) * (1, 0, 0) + plain * (0, 1, 1) - wrist) @ axis
     near = np.linalg.norm(np.abs(plain) * (1, 0, 0) + plain * (0, 1, 1) - wrist, axis=1) < .16
-    keep *= np.where(near, 1 - smoothstep(-.045, -.012, reach), 1)
+    keep *= np.where(near, 1 - smoothstep(-.085, -.030, reach), 1)
 
     # Second look, pixel by pixel in the body's UVs, for the grooves and fibres between those points.
     scene.render.engine = "CYCLES"
@@ -596,7 +597,8 @@ def carve(body, rig, folder):
     put(muscles, "place", points)
     put(surface.data, "place", at)
     put(surface.data, "outward", normal)
-    put(surface.data, "level", np.stack([level, keep, np.zeros(count)], 1))
+    swell = bellies(under, links, count)
+    put(surface.data, "level", np.stack([level, keep, swell], 1))
     hit = bake(surface, source, "place", attribute_colour("place"), "hit", lookout)
     seen = bake(surface, None, "own place", attribute_colour("place"), "own")
     outward = bake(surface, None, "own normal", attribute_colour("outward"), "outward")
@@ -611,6 +613,7 @@ def carve(body, rig, folder):
     return {
         "names": names, "under": under, "links": links, "keep": keep,
         "height": height.astype(np.float32), "inside": inside_uv, "fade": flat[..., 1],
+        "swell": flat[..., 2], "vertex_swell": swell,
         "vertex_height": np.where(known, level - depth, np.nan),
     }
 
@@ -625,6 +628,38 @@ def blur(values, radius):
             values = (np.take(total, range(size, total.shape[axis]), axis) - np.take(total, range(total.shape[axis] - size), axis)) / size
             values = values.astype(np.float32)
     return values
+
+
+def soften(height, fibres=.45):
+    """Turns hairline cracks and hard steps into rounded valleys, and keeps the fibres as a faint grain."""
+    lifted = height
+    for radius in (6, 3):  # close what is narrower than about 7 mm: raise it to the surface, then settle back
+        lifted = extreme(extreme(lifted, radius, np.maximum), radius, np.minimum)
+    lifted = height + (lifted - height) * .85
+    smooth = blur(lifted, 4)
+    return smooth + np.clip(lifted - smooth, -.0005, .0005) * fibres
+
+
+def extreme(values, radius, choose):
+    """The highest (np.maximum) or lowest (np.minimum) value within `radius` pixels, along each axis in turn."""
+    for axis in (0, 1):
+        best = values
+        for step in range(1, radius + 1):
+            best = choose(best, choose(np.roll(values, step, axis), np.roll(values, -step, axis)))
+        values = best
+    return values
+
+
+def bellies(under, links, count):
+    """A gentle swell for every muscle: highest along its middle, lowest where it meets the next one."""
+    swell = np.zeros(count)
+    for index in np.unique(under[under >= 0]):
+        own = (under == index).astype(float)
+        swell = np.where(own > 0, spread(own, links, 40), swell)
+    return BELLY * (smoothstep(.35, 1, spread(swell, links, 4)) - .6)
+
+
+BELLY = .0026
 
 
 def limit(height):
@@ -651,16 +686,36 @@ def maps(result):
     """The height map, and how sunken each spot is, for the dark lines between muscles. Both reach past the seams."""
     inside = result["inside"].astype(np.float32)
     result["height"] = bridge(np.where(result["inside"], result["height"], np.nan), lambda values, step: blur(values, (40, 14, 5)[step]))
-    height = np.where(result["inside"], limit(result["height"]) * result["fade"], 0).astype(np.float32)
+    height = np.where(result["inside"], (limit(result["height"]) + result["swell"]) * result["fade"], 0).astype(np.float32)
     # Carry the edges outwards so that filtering across a seam never picks up the empty background.
     filled = height * inside
     for radius in (24, 8, 3, 1):
         weight = blur(inside, radius)
         filled = np.where(inside > 0, height, np.where(weight > 1e-3, blur(height * inside, radius) / np.maximum(weight, 1e-3), filled))
+    filled = soften(filled)
     sunken = np.zeros_like(filled)
-    for radius, depth in ((3, .0007), (12, .0022)):
-        sunken = np.maximum(sunken, np.clip((blur(filled, radius) - filled) / depth, 0, 1))
-    return filled, blur(sunken, 1)
+    for radius, depth in ((6, .0011), (16, .0026)):
+        sunken = np.maximum(sunken, smoothstep(0, 1, (blur(filled, radius) - filled) / depth))
+    return filled, blur(sunken, 2)
+
+
+def mainland(values, links, share=.12):
+    """Drops patches much smaller than the largest one: slivers of a muscle showing between others."""
+    here, there = links
+    label = np.where(values > .3, np.arange(len(values)), len(values))
+    joined = (values[here] > .3) & (values[there] > .3)
+    here, there = here[joined], there[joined]
+    while True:
+        lowest = label.copy()
+        np.minimum.at(lowest, here, label[there])
+        lowest = np.where(lowest < len(values), lowest[np.minimum(lowest, len(values) - 1)], lowest)
+        if (lowest == label).all():
+            break
+        label = lowest
+    size = np.bincount(label, minlength=len(values) + 1)
+    size[len(values)] = 0
+    small = (label < len(values)) & (size[label] < share * size.max())
+    return np.where(small, 0, values)
 
 
 def outlines(result):
@@ -675,6 +730,6 @@ def outlines(result):
     for name, owners in groups.items():
         inside = np.isin(under, list(owners)).astype(float)
         # Close pinholes and drop strays, then soften the edge without spilling far onto the next muscle.
-        inside = smoothstep(.35, .65, spread(inside, links, 10))
+        inside = mainland(smoothstep(.35, .65, spread(inside, links, 10)), links)
         masks[name] = smoothstep(.30, .95, spread(inside, links, 16)) * smoothstep(.1, .8, spread(inside, links, 3))
     return masks
