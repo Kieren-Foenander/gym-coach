@@ -24,7 +24,7 @@ they have been reviewed. Previews and prod read the same bucket.
 Run on Linux with Blender 5.2 or later, the MPFB extension (MakeHuman, for the body and the fists),
 ffmpeg with libx264, libwebp and drawtext, bun, git, curl, unzip and flock. If the running Blender
 has no MPFB but an older version on the same machine does, `render.sh` uses that one. A graphics
-card is needed in practice: a 1080 x 1080 frame takes 3 to 4 seconds on an RTX 3070, and two renders at once can run out of its 8 GB.
+card is needed in practice: a 1080 x 1080 frame takes about 7 seconds on an RTX 3070 that is also busy with another render, and two renders at once can run out of its 8 GB.
 
 The first run downloads the muscle atlas (136 MB) and, for exercises that use it, gym3d. Those,
 the baked muscles and the built scenes live in `$XDG_DATA_HOME/gym-trainer` (default
