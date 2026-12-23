@@ -270,7 +270,7 @@ def fibre_sheets(skin):
         pack = np.minimum(pack, np.clip(np.abs(level - tendon) / .015, 0, 1))
     ends = np.clip(np.minimum(heights - .815, 1.160 - heights) / .025, 0, 1)[None, :]
     pillow = np.sqrt(side * (2 - side)) * np.sqrt(pack * (2 - pack)) * np.sqrt(ends * (2 - ends))
-    abs_ = sheet(rows, .0025 + .0070 * (1 - pillow) + .0003 * fibres(120, 9, 2)[:, None],
+    abs_ = sheet(rows, .0025 + .0040 * (1 - pillow) + .0003 * fibres(120, 9, 2)[:, None],
                  lambda point: skin.ray_cast(point, Vector((0, 1, 0))))
 
     result = {}
@@ -731,11 +731,11 @@ def meeting(joined):
 
 
 # Where small muscles crowd round a joint their lines would tangle. (centre on the left, in the atlas's metres; reach; how much stays)
-CALM = (((.185, .000, 1.185), .050, .30), ((.095, .010, .435), .090, .30), ((.0, -.06, .800), .050, .20))
+CALM = (((.185, .000, 1.185), .050, .30), ((.095, .010, .435), .090, .30), ((.0, -.06, .800), .050, .20), ((.0, .09, .915), .060, .25))
 
 
 def calm(place):
-    """How much of the lines stays at each place: 1 nearly everywhere, less in the armpits, round the knees and in the groin."""
+    """How much of the lines stays at each place: 1 nearly everywhere, less in the armpits, round the knees, in the groin and above the seat."""
     result = np.ones(place.shape[:-1], np.float32)
     for centre, reach, left in CALM:
         gap = np.abs(place[..., :1]) - centre[0], place[..., 1:2] - centre[1], place[..., 2:3] - centre[2]
@@ -900,7 +900,7 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
 
 
 # How much rounder some muscles stand than the rest.
-FULLER = {"pectoralis": 3.1, "latissimus": 1.25, "deltoid": .75, "triceps": .75, "gluteus maximus": .35, "trapezius": .8, "abdominis": 1.1, "oblique": .5,
+FULLER = {"pectoralis": 3.1, "latissimus": 1.25, "deltoid": .75, "triceps": .75, "gluteus maximus": .35, "trapezius": .8, "abdominis": .6, "oblique": .5,
           "extensor": .7, "flexor": .7, "sternocleidomastoid": .7}
 
 

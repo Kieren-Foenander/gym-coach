@@ -977,7 +977,7 @@ def figure_material(muscles):
     links.new(glow, mix.inputs["Factor"])
     # Dark lines where one muscle meets the next, and paler ridges between them.
     sunken = maths("SUBTRACT", texture("muscle grooves", muscles["sunken"], 8), anatomy.EVEN)
-    shade = maths("SUBTRACT", 1, maths("MULTIPLY", maths("MULTIPLY", sunken, carved), 0.95))
+    shade = maths("SUBTRACT", 1, maths("MULTIPLY", maths("MULTIPLY", sunken, carved), 0.70))
     darken = nodes.new("ShaderNodeVectorMath")
     darken.operation = "SCALE"
     links.new(mix.outputs["Result"], darken.inputs[0])
