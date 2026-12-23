@@ -21,6 +21,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
+RANGE = 0.030  # the height map spans this much, in metres, with the plain skin in the middle
 SIZE = 4096  # the height map's side, about 0.6 mm to a pixel on this body
 OUTSIDE, INSIDE = 0.010, 0.050  # how far out from the skin a ray starts, and how far in it looks (m)
 
@@ -238,8 +239,8 @@ def fibre_sheets(skin):
     # Latissimus dorsi: a fan from the armpit to the spine, the small of the back and the crest of the
     # hip. Its flesh stops at a slant above the lumbar fascia.
     across, along = 260, 200
-    origin = curve([(.004, .05, 1.165), (.010, .05, 1.105), (.026, .05, 1.030), (.052, .05, .965), (.088, .045, .925),
-                    (.136, -.005, .945)], across)
+    origin = curve([(.004, .05, 1.165), (.010, .05, 1.105), (.026, .05, 1.030), (.052, .05, .975), (.088, .045, .945),
+                    (.134, -.005, .965)], across)
     bow = curve([(.095, .05, 1.205), (.100, .05, 1.165), (.110, .05, 1.125), (.128, .035, 1.085), (.145, .01, 1.070),
                  (.152, -.035, 1.070)], across)
     armpit = curve([(.158, .012, 1.232), (.160, .008, 1.225), (.162, .002, 1.220), (.163, -.008, 1.216), (.164, -.020, 1.214),
@@ -253,7 +254,7 @@ def fibre_sheets(skin):
     lat = sheet(rows, .0035 + .0075 * (1 - belly) + .00045 * grain * belly, skin.find_nearest)
 
     # Rectus abdominis: a strap each side of the midline, pinched by tendons into four pairs.
-    heights = np.linspace(1.190, .815, 420)
+    heights = np.linspace(1.160, .815, 420)
     inner = np.interp(heights, [.815, .95, 1.168], [.003, .0045, .009])
     outer = np.interp(heights, [.815, .87, .95, 1.05, 1.12, 1.165], [.022, .043, .060, .068, .078, .088])
     u = np.linspace(0, 1, 120)[:, None]
@@ -265,7 +266,7 @@ def fibre_sheets(skin):
     pack = np.ones_like(x)
     for tendon in (.968, 1.030, 1.094):
         pack = np.minimum(pack, np.clip(np.abs(level - tendon) / .015, 0, 1))
-    ends = np.clip(np.minimum(heights - .815, 1.190 - heights) / .025, 0, 1)[None, :]
+    ends = np.clip(np.minimum(heights - .815, 1.160 - heights) / .025, 0, 1)[None, :]
     pillow = np.sqrt(side * (2 - side)) * np.sqrt(pack * (2 - pack)) * np.sqrt(ends * (2 - ends))
     abs_ = sheet(rows, .0025 + .0070 * (1 - pillow) + .0003 * fibres(120, 9, 2)[:, None],
                  lambda point: skin.ray_cast(point, Vector((0, 1, 0))))
@@ -524,8 +525,8 @@ def cached(body, rig, folder, store):
         relief = (relief * result["keep"]).astype(np.float32)
         os.makedirs(store, exist_ok=True)
         partial = f"{path}.{os.getpid()}.npz"
-        np.savez_compressed(partial, relief=relief, height=np.round((height / .012 + .5) * 65535).astype(np.uint16),
-                            sunken=np.round(sunken * 255).astype(np.uint8), **masks)
+        np.savez_compressed(partial, relief=relief, height=np.round(np.clip(height / RANGE + .5, 0, 1) * 65535).astype(np.uint16),
+                            sunken=np.round(sunken * 255).astype(np.uint8), shape=result["shape"].astype(np.int16), **masks)
         os.replace(partial, path)
     with np.load(path) as saved:
         return {name: saved[name] for name in saved.files}
@@ -581,7 +582,7 @@ def carve(body, rig, folder):
     rest.data.vertices.foreach_get("co", plain)
     plain = plain.reshape(-1, 3)
     keep = smoothstep(bones["LeftFoot"].head_local.z - .035, bones["LeftFoot"].head_local.z + .02, plain[:, 2])
-    jaw = bones["Head"].head_local.z + np.where(plain[:, 1] < bones["Head"].head_local.y, -.035, .0)
+    jaw = bones["Head"].head_local.z - .06 * smoothstep(.02, -.03, plain[:, 1] - bones["Head"].head_local.y)
     keep *= 1 - smoothstep(jaw - .03, jaw + .012, plain[:, 2])
     wrist, elbow = np.array(bones["LeftHand"].head_local), np.array(bones["LeftForeArm"].head_local)
     axis = (wrist - elbow) / np.linalg.norm(wrist - elbow)
@@ -600,8 +601,11 @@ def carve(body, rig, folder):
     put(surface.data, "place", at)
     put(surface.data, "outward", normal)
     whole, joined = parts(names)
-    shape = settle(np.where(under >= 0, whole[under], -1), links, len(joined))
-    swell = bellies(shape, links, joined)
+    packs = list(joined)
+    shape = split(np.where(under >= 0, whole[under], -1), at, packs)
+    shape = settle(shape, links, len(packs))
+    swell = bellies(shape, links, packs)
+    print("anatomy: numbers", dict(enumerate(packs)))
     put(surface.data, "level", np.stack([level, keep, swell], 1))
     hit = bake(surface, source, "place", attribute_colour("place"), "hit", lookout)
     whose = bake(surface, source, "owner", attribute_colour("owner", False), "whose", lookout)
@@ -643,9 +647,10 @@ def blur(values, radius):
 
 # Neighbours that read as one muscle on a living body: no groove is cut between them.
 JOINED = (
-    ("sternocostal part of {} pectoralis major", "abdominal part of {} pectoralis major"),
     ("descending part of {} trapezius", "transverse part of {} trapezius", "ascending part of {} trapezius"),
     ("{} rhomboid major", "{} rhomboid minor"),
+    ("{} infraspinatus muscle", "{} supraspinatus", "{} teres minor"),
+    ("{} latissimus dorsi", "{} teres major"),
     ("{} scalenus medius", "{} scalenus anterior", "{} omohyoid", "{} sternohyoid", "{} levator scapulae", "{} splenius capitis"),
     ("humeral head of {} flexor carpi ulnaris", "ulnar head of {} flexor carpi ulnaris"),
     ("humeral head of {} pronator teres", "ulnar head of {} pronator teres"),
@@ -664,7 +669,7 @@ JOINED = (
     ("manubrium", "body of sternum", "linea alba"),
 )
 # Bones that never show as themselves on a muscular man: what surrounds them closes over.
-HIDDEN = ("{} humerus", "{} radius", "{} femur", "{} hip bone", "{} scapula", "sacrum", "{} popliteus", "{} plantaris", "{} patella")
+HIDDEN = ("{} humerus", "{} radius", "{} femur", "{} hip bone", "{} scapula", "sacrum", "{} popliteus", "abdominal part of {} pectoralis major", "{} plantaris", "{} patella")
 
 # Where a fan's fibres run together, on the left, in the atlas's metres.
 POLES = {
@@ -820,7 +825,7 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
 
 
 # How much rounder some muscles stand than the rest.
-FULLER = {"pectoralis": 2.1, "latissimus": 1.25, "deltoid": 1.15, "gluteus maximus": 1.2, "trapezius": .8, "abdominis": .9, "oblique": .5,
+FULLER = {"pectoralis": 2.1, "latissimus": 1.25, "deltoid": 1.15, "gluteus maximus": 1.2, "trapezius": .8, "abdominis": 1.1, "oblique": .5,
           "extensor": .7, "flexor": .7, "sternocleidomastoid": .7}
 
 
@@ -836,7 +841,7 @@ def bellies(shape, links, joined):
     return spread(gain * (.5 * smoothstep(.4, 1, near) + .5 * smoothstep(.15, 1, far)), links, 4)
 
 
-BELLY, CREASE, LINE, FIBRE, SHAPE = .0055, .0016, .0011, .00045, .55  # metres; SHAPE is how much of the atlas's own depth is used
+BELLY, CREASE, LINE, FIBRE, SHAPE = .0060, .0018, .0009, .00045, .55  # metres; SHAPE is how much of the atlas's own depth is used
 
 
 def limit(height):
@@ -871,7 +876,7 @@ def maps(result):
         filled = np.where(inside > 0, base, np.where(weight > 1e-3, blur(base * inside, radius) / np.maximum(weight, 1e-3), filled))
     fade = np.where(inside > 0, result["fade"], blur(result["fade"] * inside, 3) / np.maximum(blur(inside, 3), 1e-3))
     height = blur(filled.astype(np.float32), 7) - CREASE * result["crease"] - LINE * result["line"] - FIBRE * result["fibre"]
-    dark = np.clip(.50 * result["line"] + .28 * result["crease"] + .24 * result["fibre"], 0, 1)
+    dark = np.clip(.44 * result["line"] + .34 * result["crease"] + .24 * result["fibre"], 0, 1)
     return (height * fade).astype(np.float32), (dark * fade).astype(np.float32)
 
 

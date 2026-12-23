@@ -34,12 +34,12 @@ import anatomy  # noqa: E402
 SHAPE = {"gender": 1.0, "age": 0.5, "muscle": 1.0, "weight": 0.6, "proportions": 1.0}
 # Bulk on top of the shape above, from MakeHuman's own detail sliders. {} is each side.
 BULK = {
-    "torso-muscle-pectoral-incr": 1.2, "torso-muscle-dorsi-incr": 0.8, "torso-vshape-incr": 0.6, "measure-waist-circ-decr": 0.25, "measure-neck-circ-decr": 0.5,
-    "{}-upperarm-muscle-incr": 0.5, "{}-upperarm-shoulder-muscle-incr": 0.7, "{}-lowerarm-muscle-incr": 0.5,
+    "torso-muscle-pectoral-incr": 0.7, "torso-muscle-dorsi-incr": 0.4, "measure-waist-circ-incr": 0.35, "measure-neck-circ-decr": 0.5,
+    "{}-upperarm-muscle-incr": 0.1, "{}-upperarm-shoulder-muscle-incr": 0.25, "{}-lowerarm-muscle-incr": 0.5,
     "{}-upperleg-muscle-incr": 0.6, "{}-lowerleg-muscle-incr": 0.5,
 }
 HIP_HEIGHT = 0.87  # the hip joints' height the exercise specs are written for
-GREY = (0.285, 0.315, 0.322)
+GREY = (0.262, 0.291, 0.298)
 # Linear RGB of a worked muscle.
 PIGMENTS = {
     "Ember": (0.66, 0.070, 0.050),
@@ -277,11 +277,16 @@ def plain_head(human, joints):
                                         .5 * min(1, 2 * amount)) for vertex, amount in changed.items()}
         for vertex, point in eased.items():
             vertex.co = point
-    # A long, narrow head.
+    # Then most of the way to an egg: a round crown that narrows towards the chin.
     for vertex in mesh.verts:
-        amount = ease(centre.z - .135, centre.z - .06, vertex.co.z)
-        vertex.co.x *= 1 - .10 * amount
-        vertex.co.y = centre.y + (vertex.co.y - centre.y) * (1 - .04 * amount)
+        amount = .8 * ease(centre.z - .125, centre.z - .045, vertex.co.z)
+        offset = vertex.co - centre
+        if amount == 0 or offset.length < .02:
+            continue
+        d = offset.normalized()
+        narrow = 1 - .20 * ease(.1, 1, -d.z)
+        egg = 1 / math.sqrt((d.x / (.071 * narrow))**2 + (d.y / (.094 * narrow))**2 + (d.z / (.106 if d.z > 0 else .125))**2)
+        vertex.co = centre + d * (offset.length + (egg - offset.length) * amount)
     bmesh.ops.recalc_face_normals(mesh, faces=mesh.faces[:])
     mesh.to_mesh(human.data)
     mesh.free()
@@ -918,7 +923,7 @@ def figure_material(muscles):
     # The map holds the whole relief. The surface already has the part its points can carry, so only the
     # rest is left for the bump. The fists have no relief and lie at the UV origin, off the map.
     carved = attribute("carved")
-    height = maths("MULTIPLY", maths("SUBTRACT", texture("muscle height", muscles["height"], 16), 0.5), 0.012)
+    height = maths("MULTIPLY", maths("SUBTRACT", texture("muscle height", muscles["height"], 16), 0.5), anatomy.RANGE)
     rest = maths("MULTIPLY", maths("SUBTRACT", height, attribute("relief")), carved)
     bump = nodes.new("ShaderNodeBump")
     bump.inputs["Strength"].default_value = 1.0
@@ -967,9 +972,9 @@ def studio():
     nodes, links = world.node_tree.nodes, world.node_tree.links
     gradient = nodes.new("ShaderNodeValToRGB")
     gradient.color_ramp.elements[0].position = 0.30
-    gradient.color_ramp.elements[0].color = (0.22, 0.228, 0.235, 1)
+    gradient.color_ramp.elements[0].color = (0.17, 0.177, 0.182, 1)
     gradient.color_ramp.elements[1].position = 0.80
-    gradient.color_ramp.elements[1].color = (0.62, 0.64, 0.65, 1)
+    gradient.color_ramp.elements[1].color = (0.56, 0.58, 0.59, 1)
     coordinates = nodes.new("ShaderNodeTexCoord")
     split = nodes.new("ShaderNodeSeparateXYZ")
     height = nodes.new("ShaderNodeMapRange")
@@ -1004,8 +1009,9 @@ def stage():
     rig = bpy.data.objects.new("lights", None)
     scene.collection.objects.link(rig)
     for name, energy, location, size in (
-        ("key", 180, (-0.9, -1.3, 4.2), 2.6),
-        ("fill", 22, (3.0, -1.8, 1.8), 4.0),
+        ("key", 165, (-1.3, -1.9, 3.9), 2.2),
+        ("top", 60, (0.2, 0.2, 4.6), 2.6),
+        ("fill", 18, (3.0, -1.8, 1.8), 4.0),
         ("rim", 90, (0.8, 2.6, 3.4), 2.2),
     ):
         light = bpy.data.lights.new(name, "AREA")
