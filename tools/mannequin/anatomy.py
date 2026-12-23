@@ -22,7 +22,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-RANGE = 0.030  # the height map spans this much, in metres, with the plain skin in the middle
+RANGE = 0.044  # the height map spans this much, in metres, with the plain skin in the middle
 SIZE = 4096  # the height map's side, about 0.6 mm to a pixel on this body
 STRIPS = concurrent.futures.ThreadPoolExecutor(8)  # blurs large images a strip at a time
 OUTSIDE, INSIDE = 0.010, 0.050  # how far out from the skin a ray starts, and how far in it looks (m)
@@ -595,7 +595,7 @@ def carve(body, rig, folder):
     axis = (wrist - elbow) / np.linalg.norm(wrist - elbow)
     reach = (np.abs(plain) * (1, 0, 0) + plain * (0, 1, 1) - wrist) @ axis
     near = np.linalg.norm(np.abs(plain) * (1, 0, 0) + plain * (0, 1, 1) - wrist, axis=1) < .16
-    keep *= np.where(near, 1 - smoothstep(-.065, -.015, reach), 1)
+    keep *= np.where(near, 1 - smoothstep(-.110, -.048, reach), 1)
 
     # Second look, pixel by pixel in the body's UVs, for the grooves and fibres between those points.
     scene.render.engine = "CYCLES"
@@ -611,7 +611,7 @@ def carve(body, rig, folder):
     packs = list(joined)
     shape = split(np.where(under >= 0, whole[under], -1), at, packs)
     shape = settle(shape, links, len(packs))
-    swell = bellies(shape, links, packs)
+    swell = bellies(shape, links, packs, at)
     print("anatomy: numbers", dict(enumerate(packs)))
     put(surface.data, "level", np.stack([level, keep, swell], 1))
     hit = bake(surface, source, "place", attribute_colour("place"), "hit", lookout)
@@ -630,6 +630,7 @@ def carve(body, rig, folder):
     owned = split(owned, hit, joined)
     side = [index for index, name in enumerate(joined) if "oblique" in name or "serratus anterior" in name]
     line, crease, fibre = grooves(owned, hit, inside_uv, joined, names, whole, points, faces, owner)
+    line, crease = line * calm(seen[..., :3]), crease * calm(seen[..., :3])
     return {
         "names": names, "under": under, "links": links, "keep": keep, "shape": shape, "line": line, "crease": crease, "fibre": fibre,
         "height": height.astype(np.float32), "inside": inside_uv, "fade": flat[..., 1],
@@ -690,7 +691,8 @@ JOINED = (
     ("manubrium", "body of sternum", "linea alba"),
 )
 # Bones that never show as themselves on a muscular man: what surrounds them closes over.
-HIDDEN = ("{} humerus", "{} radius", "{} femur", "{} hip bone", "{} scapula", "sacrum", "{} popliteus", "abdominal part of {} pectoralis major", "{} plantaris", "{} patella")
+HIDDEN = ("{} humerus", "{} radius", "{} femur", "{} hip bone", "{} scapula", "sacrum", "{} popliteus", "abdominal part of {} pectoralis major", "{} plantaris", "{} patella",
+          "{} coracobrachialis")
 
 # Where a fan's fibres run together, on the left, in the atlas's metres.
 POLES = {
@@ -709,8 +711,10 @@ RUNS = {"{} external oblique": (-.55, -.45, -.75), "{} serratus anterior": (.25,
 MEETINGS = (
     ("pectoralis", "abdominis", .45, 2.4), ("pectoralis", "oblique", .40, 2.2), ("pectoralis", "pectoralis", .45, .5),
     ("latissimus", "oblique", .25, .8), ("latissimus", "longissimus", .45, .9), ("latissimus", "iliocostalis", .45, .9),
-    ("oblique", "abdominis", .55, 1.3), ("abdominis", "abdominis", .60, 1.2), ("deltoid", "deltoid", .60, .8),
+    ("oblique", "abdominis", .35, 1.3), ("abdominis", "abdominis", .30, 1.3), ("abdominis", "linea alba", .35, 1.0), ("deltoid", "deltoid", .60, .8),
     ("deltoid", "trapezius", .55, .9), ("trapezius", "infraspinatus", .80, 1.3), ("trapezius", "latissimus", .60, 1.0),
+    ("latissimus", "biceps", .20, .5), ("latissimus", "triceps", .35, .7),
+    ("biceps brachii", "biceps brachii", .25, .4), ("triceps", "triceps", .60, .8), ("biceps brachii", "triceps", .50, .9),
     ("gluteus", "", .55, .9), ("trapezius", "", .55, .9),
 )
 
@@ -724,6 +728,19 @@ def meeting(joined):
         for pair in (np.ix_(a, b), np.ix_(b, a)):
             line[pair], crease[pair] = thin, deep
     return line, crease
+
+
+# Where small muscles crowd round a joint their lines would tangle. (centre on the left, in the atlas's metres; reach; how much stays)
+CALM = (((.185, .000, 1.185), .050, .30), ((.095, .010, .455), .070, .45))
+
+
+def calm(place):
+    """How much of the lines stays at each place: 1 nearly everywhere, less in the armpits and round the knees."""
+    result = np.ones(place.shape[:-1], np.float32)
+    for centre, reach, left in CALM:
+        gap = np.abs(place[..., :1]) - centre[0], place[..., 1:2] - centre[1], place[..., 2:3] - centre[2]
+        result *= 1 - (1 - left) * np.exp(-((np.concatenate(gap, axis=-1) / reach) ** 2).sum(axis=-1))
+    return result
 
 
 def trunk(place, flank):
@@ -878,27 +895,36 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
             wave = np.sin(along / random.uniform(.035, .09, len(spots))[near] + random.uniform(0, 6.3, len(spots))[near])
             weight = random.uniform(.45, 1, len(spots))[near] * smoothstep(-.7, .5, wave)
             total = np.maximum(total, depth * weight * np.exp(-((over - spots[near]) / thick) ** 2))
-        fibre.ravel()[cells] = total
+        fibre.ravel()[cells] = total * (.6 if "gluteus" in plain or "trapezius" in plain else 1)
     return line.astype(np.float32), crease.astype(np.float32), blur(fibre, 1)
 
 
 # How much rounder some muscles stand than the rest.
-FULLER = {"pectoralis": 2.5, "latissimus": 1.25, "deltoid": 1.15, "gluteus maximus": .6, "trapezius": .8, "abdominis": 1.1, "oblique": .5,
+FULLER = {"pectoralis": 3.1, "latissimus": 1.25, "deltoid": 1.15, "gluteus maximus": .6, "trapezius": .8, "abdominis": 1.1, "oblique": .5,
           "extensor": .7, "flexor": .7, "sternocleidomastoid": .7}
 
 
-def bellies(shape, links, joined):
+def bellies(shape, links, joined, place):
     """How far each point stands on its muscle's belly: about 0 where muscles meet, 1 in the middle of a broad one."""
     near, far, gain = np.zeros(len(shape)), np.zeros(len(shape)), np.ones(len(shape))
 
     def belly(index):
-        close = spread((shape == index).astype(float), links, 24)
-        return index, close, spread(close, links, 170)
+        # Only the points within reach of the muscle matter to it.
+        own = place[shape == index]
+        near = np.flatnonzero(((place > own.min(axis=0) - .09) & (place < own.max(axis=0) + .09)).all(axis=1))
+        number = np.full(len(shape), -1)
+        number[near] = np.arange(len(near))
+        here, there = number[links[0]], number[links[1]]
+        both = (here >= 0) & (there >= 0)
+        local = here[both], there[both]
+        close = spread((shape[near] == index).astype(float), local, 24)
+        return index, near, close, spread(close, local, 170)
 
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        for index, close, wide in pool.map(belly, np.unique(shape[shape >= 0])):
-            own = shape == index
-            near[own], far[own] = close[own], wide[own]
+        for index, around, close, wide in pool.map(belly, np.unique(shape[shape >= 0])):
+            mine = shape[around] == index
+            own = around[mine]
+            near[own], far[own] = close[mine], wide[mine]
             gain[own] = next((more for part, more in FULLER.items() if part in joined[index]), 1)
     return spread(gain * (.5 * smoothstep(.4, 1, near) + .5 * smoothstep(.15, 1, far)), links, 4)
 
@@ -975,9 +1001,9 @@ def outlines(result):
         # Close pinholes and drop strays, then soften the edge without spilling far onto the next muscle.
         inside = mainland(smoothstep(.35, .65, spread(inside, links, 10)), links)
         # Brightest on the belly, and running out softly towards the edge.
-        near, deep = spread(inside, links, 45), spread(inside, links, 220)
-        masks[name] = smoothstep(.06, .92, near) * (.55 + .45 * smoothstep(.25, .85, deep / max(deep.max(), 1e-6)))
+        near, deep = spread(inside, links, 85), spread(inside, links, 220)
+        masks[name] = smoothstep(.05, .86, near) * (.55 + .45 * smoothstep(.25, .85, deep / max(deep.max(), 1e-6)))
         if name == "Upper back":  # it works between the shoulder blades, not up the neck, and the spine stays bare
             x, _, z = result["at"].T
-            masks[name] *= (1 - .85 * smoothstep(1.22, 1.32, z)) * (1 - .6 * np.exp(-(x / .012) ** 2))
+            masks[name] *= (1 - .85 * smoothstep(1.25, 1.33, z)) * (1 - .6 * np.exp(-(x / .012) ** 2))
     return masks

@@ -34,7 +34,7 @@ import anatomy  # noqa: E402
 SHAPE = {"gender": 1.0, "age": 0.5, "muscle": 1.0, "weight": 0.6, "proportions": 1.0}
 # Bulk on top of the shape above, from MakeHuman's own detail sliders. {} is each side.
 BULK = {
-    "torso-muscle-pectoral-incr": 0.7, "torso-muscle-dorsi-incr": 0.4, "measure-waist-circ-incr": 0.35, "measure-neck-circ-decr": 0.5,
+    "torso-muscle-pectoral-incr": 1.0, "torso-muscle-dorsi-incr": 0.4, "measure-waist-circ-incr": 0.35, "measure-neck-circ-decr": 0.5,
     "{}-upperarm-muscle-incr": 0.1, "{}-upperarm-shoulder-muscle-incr": 0.25, "{}-lowerarm-muscle-incr": 0.5,
     "{}-upperleg-muscle-incr": 0.6, "{}-lowerleg-muscle-incr": 0.5,
 }
@@ -1012,7 +1012,7 @@ def stage():
     scene.collection.objects.link(rig)
     for name, energy, location, size in (
         ("key", 165, (-1.3, -1.9, 3.9), 2.2),
-        ("top", 60, (0.2, 0.2, 4.6), 2.6),
+        ("top", 45, (0.2, 0.2, 4.6), 2.6),
         ("fill", 18, (3.0, -1.8, 1.8), 4.0),
         ("rim", 90, (0.8, 2.6, 3.4), 2.2),
     ):
