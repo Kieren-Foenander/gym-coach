@@ -711,7 +711,7 @@ RUNS = {"{} external oblique": (-.55, -.45, -.75), "{} serratus anterior": (.25,
 MEETINGS = (
     ("pectoralis", "abdominis", .45, 2.4), ("pectoralis", "oblique", .40, 2.2), ("pectoralis", "pectoralis", .45, .5),
     ("latissimus", "oblique", .25, .8), ("latissimus", "longissimus", .45, .9), ("latissimus", "iliocostalis", .45, .9),
-    ("oblique", "abdominis", .35, 1.3), ("abdominis", "abdominis", .30, 1.3), ("abdominis", "linea alba", .35, 1.0), ("deltoid", "deltoid", .60, .8),
+    ("oblique", "abdominis", .35, 1.3), ("abdominis", "abdominis", .12, .9), ("abdominis", "linea alba", .20, .8), ("deltoid", "deltoid", .60, .8),
     ("deltoid", "trapezius", .55, .9), ("trapezius", "infraspinatus", .80, 1.3), ("trapezius", "latissimus", .60, 1.0),
     ("latissimus", "biceps", .20, .5), ("latissimus", "triceps", .35, .7),
     ("biceps brachii", "biceps brachii", .25, .4), ("triceps", "triceps", .60, .8), ("biceps brachii", "triceps", .50, .9),

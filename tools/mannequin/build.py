@@ -428,7 +428,7 @@ def make_fists(hand_shapes):
             name = f"finger{finger}-1.{tag}"
             current = pose[name].matrix.copy()
             x = (frame.transposed() @ (current.translation - head("wrist"))).x
-            current.translation += frame.col[0] * ((.021, .002, -.017, -.033)[finger - 2] - x)
+            current.translation += frame.col[0] * (KNUCKLES[finger - 2] - x)
             if finger == 5:
                 current.translation += frame.col[1] * .005
             pose[name].matrix = current
@@ -534,6 +534,36 @@ def remove_hands(body, rig):
     mesh.free()
 
 
+KNUCKLES = (.021, .002, -.017, -.033)  # where the four fingers leave the palm, across the hand, in metres
+
+
+def raise_tendons(thing, wrist, frame, scale, dorsal, bar):
+    """Models the back of a closed hand: a tendon to each finger, the knuckles, and the dips between them."""
+    mesh = thing.data
+    place, normal = np.empty(len(mesh.vertices) * 3, np.float32), np.empty(len(mesh.vertices) * 3, np.float32)
+    mesh.vertices.foreach_get("co", place)
+    mesh.vertex_normals.foreach_get("vector", normal)
+    place, normal = place.reshape(-1, 3), normal.reshape(-1, 3)
+    axes = np.array(frame)
+    local = (place - np.array(wrist)) @ axes
+    x, y, _ = (local / scale).T
+    from_bar = np.hypot(local[:, 1] - bar.y, local[:, 2] - bar.z) - GRIP_RADIUS
+    step = lambda low, high, v: anatomy.smoothstep(low, high, v)  # noqa: E731
+    # Nothing on the palm side, nor on skin that touches the bar.
+    back = step(.25, .75, normal @ axes[:, 2] * dorsal) * step(.003, .008, from_bar)
+    lift = np.zeros(len(place))
+    for knuckle in KNUCKLES:
+        along = np.clip((y - .012) / .070, 0, 1)
+        path = knuckle * (.30 + .70 * along)
+        lift += .0013 * np.exp(-((x - path) / .0024) ** 2) * step(.012, .035, y) * (1 - step(.072, .086, y))
+        lift += .0010 * np.exp(-((x - knuckle) / .0065) ** 2 - ((y - .088) / .009) ** 2)
+    for left, right in zip(KNUCKLES, KNUCKLES[1:]):
+        lift -= .0016 * np.exp(-((x - (left + right) / 2) / .0035) ** 2 - ((y - .084) / .014) ** 2)
+    place += normal * (lift * back * scale)[:, None]
+    mesh.vertices.foreach_set("co", place.astype(np.float32).ravel())
+    mesh.update()
+
+
 def attach_fists(rig, body, fists, joints, material):
     """Sculpt the rigid closed grip before joining it to the forearm."""
     measurements = {}
@@ -627,9 +657,10 @@ def attach_fists(rig, body, fists, joints, material):
         if any(not edge.is_manifold for edge in topology.edges) or topology.calc_volume(signed=True) <= 0:
             raise RuntimeError(f"{side} fist has an open or inverted surface")
         topology.free()
+        raise_tendons(thing, wrist, frame, length / fist["length"], 1 if side == "Left" else -1, centre)
         thing["grip_axis"] = frame.col[0]
         thing["grip_origin"] = wrist + frame @ centre
-        thing["grip_sections"] = [x * length / fist["length"] for x in (.021, .002, -.017, -.033)]
+        thing["grip_sections"] = [x * length / fist["length"] for x in KNUCKLES]
         measurements[side] = frame @ centre
     return measurements
 
@@ -1013,7 +1044,7 @@ def stage():
     for name, energy, location, size in (
         ("key", 165, (-1.3, -1.9, 3.9), 2.2),
         ("top", 45, (0.2, 0.2, 4.6), 2.6),
-        ("fill", 18, (3.0, -1.8, 1.8), 4.0),
+        ("fill", 28, (3.0, -1.8, 1.8), 4.0),
         ("rim", 90, (0.8, 2.6, 3.4), 2.2),
     ):
         light = bpy.data.lights.new(name, "AREA")
