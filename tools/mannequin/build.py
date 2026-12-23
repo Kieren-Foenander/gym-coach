@@ -33,7 +33,7 @@ import anatomy  # noqa: E402
 
 SHAPE = {"gender": 1.0, "age": 0.5, "muscle": 1.0, "weight": 0.6, "proportions": 1.0}
 HIP_HEIGHT = 0.87  # the hip joints' height the exercise specs are written for
-GREY = (0.215, 0.230, 0.238)
+GREY = (0.275, 0.318, 0.325)
 # Linear RGB of a worked muscle.
 PIGMENTS = {
     "Ember": (0.66, 0.070, 0.050),
@@ -942,9 +942,9 @@ def studio():
     nodes, links = world.node_tree.nodes, world.node_tree.links
     gradient = nodes.new("ShaderNodeValToRGB")
     gradient.color_ramp.elements[0].position = 0.30
-    gradient.color_ramp.elements[0].color = (0.25, 0.255, 0.26, 1)
+    gradient.color_ramp.elements[0].color = (0.13, 0.135, 0.14, 1)
     gradient.color_ramp.elements[1].position = 0.80
-    gradient.color_ramp.elements[1].color = (0.66, 0.67, 0.68, 1)
+    gradient.color_ramp.elements[1].color = (0.62, 0.64, 0.65, 1)
     coordinates = nodes.new("ShaderNodeTexCoord")
     split = nodes.new("ShaderNodeSeparateXYZ")
     height = nodes.new("ShaderNodeMapRange")
@@ -979,9 +979,9 @@ def stage():
     rig = bpy.data.objects.new("lights", None)
     scene.collection.objects.link(rig)
     for name, energy, location, size in (
-        ("key", 170, (-2.0, -2.4, 3.6), 2.4),
-        ("fill", 22, (3.0, -1.8, 1.8), 4.0),
-        ("rim", 60, (1.0, 2.8, 3.0), 2.5),
+        ("key", 210, (-0.9, -1.3, 4.2), 2.6),
+        ("fill", 14, (3.0, -1.8, 1.8), 4.0),
+        ("rim", 90, (0.8, 2.6, 3.4), 2.2),
     ):
         light = bpy.data.lights.new(name, "AREA")
         light.energy, light.size = energy, size
@@ -992,13 +992,8 @@ def stage():
         constraint.target = bpy.data.objects["body"]
         scene.collection.objects.link(lamp)
 
-    # Light that reaches only the floor and casts nothing, so the shadows on it stay faint.
-    wash = bpy.data.objects.new("floor wash", bpy.data.lights.new("floor wash", "SUN"))
-    wash.data.energy, wash.data.use_shadow = 2.6, False
-    scene.collection.objects.link(wash)
-    receivers = bpy.data.collections.new("lit by the floor wash")
-    receivers.objects.link(floor)
-    wash.light_linking.receiver_collection = receivers
+    # How animate.py lays the floor's shadow under the figure: cool, and much fainter than the light makes it.
+    scene["shadow_strength"], scene["shadow_colour"] = 0.55, (0.30, 0.36, 0.40)
 
     camera = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
     camera.data.lens = 60

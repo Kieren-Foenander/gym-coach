@@ -557,8 +557,16 @@ class Barbell:
             for mesh in model.meshes[part]:
                 mesh.location.z = -0.034  # gym3d rests the bar on its collars; the animator moves its axis
         self.INNER, self.PLATE = data["inner"] * scale, data["plateRadius"] * scale
-        self.fit_width = data["half"] * scale
         flange, thick = data["flange"] * scale, data["plateThickness"] * scale
+        # The bare ends of the sleeves are cut to a hand's length: they only push the camera back.
+        loaded, stub = data["inner"] + data["flange"] + data["plateThickness"] + .06, .13
+        shrink = min(1, stub / (data["half"] - loaded))
+        for mesh in model.meshes["bar"]:
+            for vertex in mesh.data.vertices:
+                x = vertex.co.x + mesh.location.x
+                if abs(x) > loaded:
+                    vertex.co.x = math.copysign(loaded + (abs(x) - loaded) * shrink, x) - mesh.location.x
+        self.fit_width = (loaded + min(stub, data["half"] - loaded)) * scale
         self.plate_span = (flange, flange + thick)
         unseen = material("stand-in", STEEL, 0, 1)
         parts = [cylinder("shaft", self.SHAFT, 2 * self.INNER, 0, unseen, self.root)]
@@ -4737,18 +4745,28 @@ class CoreBench:
 # ---------------------------------------------------------------- muscles, camera, checks
 
 
-def light_up(muscles):
+SECONDARY = 0.30  # how strongly a secondary muscle glows, next to 1 for a primary one
+
+
+def light_up(muscles, spec=None):
+    """Primary muscles glow fully and secondary ones faintly. A spec's `glow` can set a group's strength itself."""
+    levels = dict.fromkeys(muscles.get("secondary", []), SECONDARY)
+    levels.update(dict.fromkeys(muscles.get("primary", []), 1.0))
+    chosen = (spec or {}).get("glow", {})
+    unknown = set(chosen) - set(levels)
+    if unknown:
+        raise ValueError(f"glow names muscles this exercise does not work: {sorted(unknown)}")
+    levels.update(chosen)
     for mesh in (body, bpy.data.objects["skin"]):
         count = len(mesh.data.vertices)
         glow = np.zeros(count)
-        for level, groups in ((1.0, muscles.get("primary", [])), (0.7, muscles.get("secondary", []))):
-            for group in groups:
-                attribute = mesh.data.attributes.get(f"muscle:{group}")
-                if attribute is None:
-                    continue
-                values = np.zeros(count)
-                attribute.data.foreach_get("value", values)
-                glow = np.maximum(glow, values * level)
+        for group, level in levels.items():
+            attribute = mesh.data.attributes.get(f"muscle:{group}")
+            if attribute is None:
+                continue
+            values = np.zeros(count)
+            attribute.data.foreach_get("value", values)
+            glow = np.maximum(glow, values * level)
         mesh.data.attributes["glow"].data.foreach_set("value", glow)
 
 
@@ -4780,6 +4798,7 @@ def frame_camera(spec, view, angle, samples):
     centre = Vector((lo + hi) / 2)
     direction = Vector((-math.sin(angle) * math.cos(elevation), -math.cos(angle) * math.cos(elevation), math.sin(elevation)))
     camera.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
+    camera.data.lens = spec.get("camera", {}).get("lens", camera.data.lens)
     camera.location = centre + direction * 10
     update()
     location, _ = camera.camera_fit_coords(bpy.context.evaluated_depsgraph_get(), samples.ravel())
@@ -6333,6 +6352,56 @@ def use_gpu():
     print("No graphics card found; rendering on the processor")
 
 
+def ready_to_render():
+    """Renders the shadows on the floor on their own and lays the figure over them.
+
+    In a single picture the floor's shadow stops at the figure's outline, and the mixed pixels along that
+    line show as a pale edge. Apart, the shadow runs on underneath the figure. It can also be graded.
+    """
+    use_gpu()
+    floor = bpy.data.objects["floor"]
+    # Everything on the stage moves into one collection, so the shadow layer can hide it from the camera alone.
+    cast, ground = (bpy.data.collections.new(name) for name in ("cast", "ground"))
+    for collection in (cast, ground):
+        scene.collection.children.link(collection)
+    for thing in list(scene.collection.all_objects):
+        if thing.type not in {"MESH", "CURVE"}:
+            continue
+        for home in list(thing.users_collection):
+            if home not in (cast, ground):
+                home.objects.unlink(thing)
+        (ground if thing is floor else cast).objects.link(thing)
+    figure = bpy.context.view_layer
+    shadow = scene.view_layers.new("shadow")
+    figure.layer_collection.children["ground"].exclude = True
+    shadow.layer_collection.children["cast"].indirect_only = True
+    shadow.samples = 24
+
+    tree = bpy.data.node_groups.new("picture", "CompositorNodeTree")
+    tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    nodes, links = tree.nodes, tree.links
+
+    def layer(name):
+        node = nodes.new("CompositorNodeRLayers")
+        node.scene, node.layer = scene, name
+        return node
+
+    under, over = layer(shadow.name), layer(figure.name)
+    strength = nodes.new("ShaderNodeMath")
+    strength.operation = "MULTIPLY"
+    strength.inputs[1].default_value = scene["shadow_strength"]
+    links.new(under.outputs["Alpha"], strength.inputs[0])
+    tint = nodes.new("CompositorNodeSetAlpha")
+    tint.inputs["Image"].default_value = (*scene["shadow_colour"], 1)
+    links.new(strength.outputs[0], tint.inputs["Alpha"])
+    join = nodes.new("CompositorNodeAlphaOver")
+    links.new(tint.outputs[0], join.inputs[0])
+    links.new(over.outputs["Image"], join.inputs[1])
+    links.new(join.outputs[0], nodes.new("NodeGroupOutput").inputs[0])
+    scene.compositing_node_group = tree
+    scene.render.use_compositing = True
+
+
 def main():
     spec_path, out, muscles, view, angle, focus, sheet = parse_args()
     focus_distance = float(sys.argv[sys.argv.index("--focus-distance")+1]) if "--focus-distance" in sys.argv else .45
@@ -6341,7 +6410,7 @@ def main():
     with open(spec_path) as file:
         spec = json.load(file)
     keys = load_keys(spec)
-    light_up(muscles)
+    light_up(muscles, spec)
     problems, samples, closest = bake(spec, keys)
     for check in spec.get("touching", []):
         if closest.get(check, math.inf) > 0.02:
@@ -6356,7 +6425,7 @@ def main():
     frame_camera(spec, view, angle, samples)
     bpy.data.objects["skin"].hide_set(False)
     detail(True)
-    use_gpu()
+    ready_to_render()
     scene.cycles.samples = 48
     if focus:
         # Bone positions are already baked. Key only the camera translation so a

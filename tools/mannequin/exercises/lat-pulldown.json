@@ -1,12 +1,13 @@
 {
   "equipment": [{ "type": "cable", "model": "lat-pulldown", "at": [0, 0.09], "plate": 9, "thigh_pad": 3 }],
   "stance": { "width": 0.39, "y": -0.2, "toe_out": 12 },
-  "camera": { "angle": 39, "elevation": 9 },
+  "camera": { "angle": -30, "elevation": 9, "bounds": [[-0.44, -0.3, 0.02], [0.44, 0.35, 1.66]], "margin": 1.0 },
+  "glow": { "Upper back": 0.22, "Biceps": 0.35 },
   "frames": 108,
   "keys": [
-    { "at": 0, "pelvis": [0, 0.17, 0.69], "lean": -17, "grip": "pronated", "bar_at": [0.1, 1.63], "grip_out": 0.18, "elbows": [0.76, 0.04, -0.75] },
+    { "at": 0, "pelvis": [0, 0.17, 0.69], "lean": -10, "grip": "pronated", "bar_at": [0.09, 1.63], "grip_out": 0.18, "elbows": [0.76, 0.04, -0.75] },
     { "at": 0.1 },
-    { "at": 0.48, "bar_at": [0.07, 1.12], "elbows": [0.47, -0.35, -1] },
+    { "at": 0.48, "bar_at": [0.03, 1.2], "elbows": [0.8, -0.15, -1] },
     { "at": 0.57 }
   ],
   "checkpoints": [
