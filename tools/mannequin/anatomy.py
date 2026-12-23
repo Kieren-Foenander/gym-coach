@@ -731,11 +731,11 @@ def meeting(joined):
 
 
 # Where small muscles crowd round a joint their lines would tangle. (centre on the left, in the atlas's metres; reach; how much stays)
-CALM = (((.185, .000, 1.185), .050, .30), ((.095, .010, .455), .070, .45))
+CALM = (((.185, .000, 1.185), .050, .30), ((.095, .010, .435), .090, .30), ((.0, -.06, .800), .050, .20))
 
 
 def calm(place):
-    """How much of the lines stays at each place: 1 nearly everywhere, less in the armpits and round the knees."""
+    """How much of the lines stays at each place: 1 nearly everywhere, less in the armpits, round the knees and in the groin."""
     result = np.ones(place.shape[:-1], np.float32)
     for centre, reach, left in CALM:
         gap = np.abs(place[..., :1]) - centre[0], place[..., 1:2] - centre[1], place[..., 2:3] - centre[2]

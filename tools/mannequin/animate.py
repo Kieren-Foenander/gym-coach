@@ -478,7 +478,7 @@ def material(name, colour, metallic, roughness):
     made = bpy.data.materials.new(name)
     made.use_nodes = True
     shader = made.node_tree.nodes["Principled BSDF"]
-    tone = 0.66 + 0.49 * min(1.0, sum(colour) / 3 / 0.30)
+    tone = 0.74 + 0.42 * min(1.0, sum(colour) / 3 / 0.30)
     shader.inputs["Base Color"].default_value = (0.262 * tone, 0.290 * tone, 0.296 * tone, 1)
     shader.inputs["Metallic"].default_value = 0.0
     shader.inputs["Roughness"].default_value = 0.58

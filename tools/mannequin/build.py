@@ -39,7 +39,7 @@ BULK = {
     "{}-upperleg-muscle-incr": 0.6, "{}-lowerleg-muscle-incr": 0.5,
 }
 HIP_HEIGHT = 0.87  # the hip joints' height the exercise specs are written for
-GREY = (0.262, 0.291, 0.298)
+GREY = (0.250, 0.278, 0.285)
 # Linear RGB of a worked muscle.
 PIGMENTS = {
     "Ember": (0.66, 0.070, 0.050),
@@ -1007,7 +1007,7 @@ def studio():
     gradient.color_ramp.elements[0].position = 0.30
     gradient.color_ramp.elements[0].color = (0.17, 0.177, 0.182, 1)
     gradient.color_ramp.elements[1].position = 0.80
-    gradient.color_ramp.elements[1].color = (0.56, 0.58, 0.59, 1)
+    gradient.color_ramp.elements[1].color = (0.51, 0.53, 0.54, 1)
     coordinates = nodes.new("ShaderNodeTexCoord")
     split = nodes.new("ShaderNodeSeparateXYZ")
     height = nodes.new("ShaderNodeMapRange")
@@ -1044,7 +1044,7 @@ def stage():
     for name, energy, location, size in (
         ("key", 165, (-1.3, -1.9, 3.9), 2.2),
         ("top", 45, (0.2, 0.2, 4.6), 2.6),
-        ("fill", 28, (3.0, -1.8, 1.8), 4.0),
+        ("fill", 34, (3.0, -1.8, 1.8), 4.0),
         ("rim", 90, (0.8, 2.6, 3.4), 2.2),
     ):
         light = bpy.data.lights.new(name, "AREA")
