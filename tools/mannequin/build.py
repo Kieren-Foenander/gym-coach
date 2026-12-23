@@ -34,9 +34,8 @@ import anatomy  # noqa: E402
 SHAPE = {"gender": 1.0, "age": 0.5, "muscle": 1.0, "weight": 0.6, "proportions": 1.0}
 # Bulk on top of the shape above, from MakeHuman's own detail sliders. {} is each side.
 BULK = {
-    "torso-muscle-pectoral-incr": 1.0, "torso-muscle-dorsi-incr": 0.4, "measure-waist-circ-incr": 0.35, "measure-neck-circ-decr": 0.5,
-    "{}-upperarm-muscle-incr": 0.1, "{}-upperarm-shoulder-muscle-incr": 0.25, "{}-lowerarm-muscle-incr": 0.5,
-    "{}-upperleg-muscle-incr": 0.6, "{}-lowerleg-muscle-incr": 0.5,
+    "torso-muscle-pectoral-incr": 0.3, "measure-neck-circ-decr": 0.5, "{}-upperarm-shoulder-muscle-incr": 0.1,
+    "{}-lowerarm-muscle-incr": 0.3, "{}-upperleg-muscle-incr": 0.1, "{}-lowerleg-muscle-incr": 0.4,
 }
 HIP_HEIGHT = 0.87  # the hip joints' height the exercise specs are written for
 GREY = (0.243, 0.270, 0.277)

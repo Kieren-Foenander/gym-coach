@@ -1,7 +1,7 @@
 # Mannequin demonstrations
 
 A matte grey figure with sculpted muscles performs each exercise in an off-white studio. Worked
-muscles glow red; primary muscles receive the full pigment and secondary muscles a lighter tint. Each movement
+muscles glow red; primary muscles receive the full pigment and secondary muscles a faint tint. Each movement
 is a JSON spec and uses the same cached rig, shaders, equipment and frame checks.
 
 ```sh
@@ -59,6 +59,8 @@ International". gym3d's MIT notice travels with its code, not with pictures of i
    moving joints and equipment contacts from both sides. For instance, for the left elbow use
    `--sheet --focus LeftForeArm --focus-distance 0.68 --angle 270`. A bone's head is the camera
    target (the forearm starts at the elbow). Changing the distance on a hand frames the middle of the fist.
+   Without `--angle`, a sheet that focuses on a hand turns the camera in each frame until neither the body nor
+   the equipment hides the grip.
 5. Render the loop and poster, inspect the motion through its restart, and register the slug,
    shipped views and three cues in `src/domain/demos.ts`. That registry also drives
    `render.sh --library`. Set `OUT` on the library command to stage a complete media refresh.
@@ -144,8 +146,9 @@ stay 28 mm, which is what the fists are shaped around.
 - `{ "type": "barbell", "plates": [20, 10] }`: gym3d's Olympic bar, with these plates on each side, inside out.
 - `{ "type": "bench", "model": "olympic-flat-bench", "at": [x, y, z] }`: `at` is the middle of the pad's
   top as for any bench. The pad is 0.40 high.
-- `{ "type": "cable", "model": "lat-pulldown", "at": [x, y], "plate": 9, "thigh_pad": 3 }`: `at` is the
-  middle of the seat, `plate` the pinned plate and `thigh_pad` the roller's hole. Keys give `bar_at`
+- `{ "type": "cable", "model": "lat-pulldown", "at": [x, y], "plate": 9, "thigh_pad": 4, "scale": 0.85, "bar_drop": 12 }`:
+  `at` is the middle of the seat, `plate` the pinned plate, `thigh_pad` the roller's hole, `scale` the machine's size
+  and `bar_drop` the angle of the bar's ends in degrees. Keys give `bar_at`
   (`[y, z]` of the bar's middle), `grip_out` (how far down the bar's angled end the hands hold) and
   `elbows`. The bar hangs in line with the cable and the stack rises by the cable drawn out. The checks
   cover the seat, both thigh rollers, the frame, the bar, the cable, the stack's travel and the loop, and
@@ -171,6 +174,27 @@ The shader mixes pigment into the base colour and adds a small emission componen
 shading stays visible. One key light, a weak fill, a rim light and an even pale room give the studio
 finish, with the Standard view transform so that the red and the backdrop keep the colours they are given.
 
+## How the figure gets its look
+
+`build.py` makes the body once, for every exercise:
+
+1. `BULK` sets the build with MakeHuman's own muscle and measure sliders. Keep it modest: the skin that the checks use grows with
+   it, and a thick chest folds into the arms. Visible mass belongs in the relief (step 2). After a change run `--verify-rig` and `--check-only` on specs with pads against the body.
+2. `anatomy.py` reads from the atlas which muscle lies under each point, then models the muscles itself: a rounded
+   belly for each (`BELLY`, and `FULLER` for single muscles), a line and a crease where two meet (`LINE`, `CREASE`),
+   and fibres along each muscle (`FIBRE`, `POLES`, `RUNS`). `MEETINGS` softens or deepens the border between two
+   muscles, `JOINED` removes it, and `CALM` quietens crowded places such as the armpits. `trunk` adds the furrow of
+   the spine and the ribs.
+3. The material darkens hollows and lightens ridges, from the same height map, so the muscles read at thumbnail size.
+4. `raise_tendons` models the back of the hand. It leaves the skin next to the bar alone, so grips stay exact.
+
+The glow is strongest on a muscle's belly and fades over its border. Primary muscles glow at 1 and secondary ones
+at `SECONDARY` (in `animate.py`). A spec can set the strength per group: `"glow": { "Upper back": 0.42 }`.
+
+The shadow on the floor renders in its own layer, with the figure hidden, and is laid under the figure afterwards.
+In a single picture the figure's edge would show pale against the shadow. `shadow_strength` and `shadow_colour` in
+`build.py` grade it.
+
 ## Coordinates
 
 Metres. The floor is z = 0. The figure faces -Y, so +Y is behind it, and its left is +X.
@@ -184,7 +208,8 @@ top is at z, the pelvis goes at about z + 0.145.
 {
   "equipment": [{ "type": "barbell" }, { "type": "bench", "at": [0, 0.35, 0.45] }],   // bench "at" = middle of the pad's top; or { "type": "dumbbells" }
   "stance": { "width": 0.34, "y": 0, "toe_out": 20 },  // ankles' spacing, how far forward, toe angle in degrees
-  "camera": { "angle": 35, "elevation": 12 },          // degrees round from the front, and above the horizon
+  "camera": { "angle": 35, "elevation": 12 },          // degrees round from the front, and above the horizon; "margin" and "bounds" tighten the frame
+  "glow": { "Triceps": 0.8 },                          // optional: how strongly a worked group glows, 0 to 1
   "touching": ["bar", "bench"],                        // fail unless these come within 2 cm of the body
   "frames": 96,
   "keys": [ ... ]                                      // see below

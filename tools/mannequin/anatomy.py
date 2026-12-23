@@ -22,7 +22,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-RANGE = 0.044  # the height map spans this much, in metres, with the plain skin in the middle
+RANGE = 0.054  # the height map spans this much, in metres, with the plain skin in the middle
 SIZE = 4096  # the height map's side, about 0.6 mm to a pixel on this body
 STRIPS = concurrent.futures.ThreadPoolExecutor(8)  # blurs large images a strip at a time
 OUTSIDE, INSIDE = 0.010, 0.050  # how far out from the skin a ray starts, and how far in it looks (m)
@@ -900,7 +900,7 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
 
 
 # How much rounder some muscles stand than the rest.
-FULLER = {"pectoralis": 3.1, "latissimus": 1.25, "deltoid": .75, "triceps": .75, "gluteus maximus": .35, "trapezius": .8, "abdominis": .6, "oblique": .5,
+FULLER = {"pectoralis": 3.8, "latissimus": 1.7, "deltoid": .75, "triceps": .75, "gluteus maximus": .35, "trapezius": .8, "abdominis": .6, "oblique": .9, "vastus": 1.3, "rectus femoris": 1.3,
           "extensor": .7, "flexor": .7, "sternocleidomastoid": .7}
 
 

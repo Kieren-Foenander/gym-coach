@@ -3,7 +3,7 @@
     {
       "type": "hip-machine",
       "contact": "outer",
-      "pad_offset": 0.066,
+      "pad_offset": 0.064,
       "travel": [
         5,
         47
