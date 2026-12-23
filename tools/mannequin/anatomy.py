@@ -926,7 +926,7 @@ def bellies(shape, links, joined, place):
             own = around[mine]
             near[own], far[own] = close[mine], wide[mine]
             gain[own] = next((more for part, more in FULLER.items() if part in joined[index]), 1)
-    return spread(gain * (.5 * smoothstep(.4, 1, near) + .5 * smoothstep(.15, 1, far)), links, 4)
+    return spread(gain * (.5 * smoothstep(.4, 1, near) + .5 * smoothstep(.15, 1, far)), links, 12)
 
 
 BELLY, CREASE, LINE, FIBRE, SHAPE = .0060, .0018, .0009, .0006, .55  # metres; SHAPE is how much of the atlas's own depth is used
