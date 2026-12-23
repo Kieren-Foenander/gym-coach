@@ -1,6 +1,6 @@
 """Builds the figure once and saves it, so renders open a ready scene instead of rebuilding.
 
-    blender -b --python-exit-code 1 --python tools/mannequin/build.py -- <out.blend>
+    blender -b --python-exit-code 1 --python tools/mannequin/build.py -- <out.blend> [<left hand> <right hand>]
 
 The figure is a MakeHuman man (CC0), made through Blender's MPFB extension. MakeHuman bodies come
 with a skeleton and skin weights tuned to bend, so nothing here guesses where joints are or how
@@ -8,33 +8,41 @@ the skin follows them. The animator drives a smaller skeleton with Mixamo's bone
 MakeHuman's joints, and each of its bones takes over the skin of the MakeHuman bones it stands
 for. Each closed fist is stitched into the forearm of the same MakeHuman man.
 
-Each training muscle group is a soft region on the surface, stored as a float attribute named
-`muscle:<group>`. A render sets `glow` from those regions and the material lights up there.
+The skin is a matte grey anatomical figure: anatomy.py reads the muscles of an atlas through this
+body's skin once, as relief on the surface and a height map in its UVs. The body underneath, its
+skeleton and its weights are untouched by that, so the relief bends with it.
+
+Each training muscle group is the outline of its muscles on the surface, stored as a float attribute
+named `muscle:<group>`. A render sets `glow` from those and the material lights up there.
 Measurements the animator needs (palm direction, ankle height, torso landmarks) are stored on
 the rig as custom properties.
 """
 
 import math
+import os
 import sys
 
 import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import anatomy  # noqa: E402
 
 SHAPE = {"gender": 1.0, "age": 0.5, "muscle": 1.0, "weight": 0.6, "proportions": 1.0}
 HIP_HEIGHT = 0.87  # the hip joints' height the exercise specs are written for
-SILVER = (0.62, 0.64, 0.68)
-# Linear RGB; the same pigment drives diffuse colour and a small amount of emission.
+GREY = (0.315, 0.335, 0.345)
+# Linear RGB of a worked muscle.
 PIGMENTS = {
+    "Ember": (0.66, 0.070, 0.050),
     "Brick": (0.48, 0.048, 0.050),
     "Coral": (0.65, 0.125, 0.098),
     "Rose": (0.55, 0.085, 0.16),
-    "Peony": (0.61, 0.19, 0.32),
 }
-DEFAULT_PIGMENT = "Rose"
-BACKDROP = (0.0011, 0.0012, 0.0014)
-FLOOR = (0.0005, 0.00055, 0.00065)
+DEFAULT_PIGMENT = "Ember"
+BACKDROP = "#ECECE9"  # laid behind the rendered frames by render.sh
 
 # The library's muscle groups that can be shown on a body (src/domain/catalog.ts, less "Full body" and "Cardio").
 MUSCLES = (
@@ -144,9 +152,9 @@ def make_body():
             if target and group.weight > 0:
                 cell = weights.setdefault(target, {})
                 cell[vertex.index] = cell.get(vertex.index, 0) + group.weight
-    # Keep the skin and the eyes; MakeHuman's helper geometry (joint markers, clothes fitting,
-    # teeth, tongue, hair) goes.
-    keep = {human.vertex_groups[name].index for name in ("body", "helper-l-eye", "helper-r-eye")}
+    # Keep the skin. The eyes and MakeHuman's helper geometry (joint markers, clothes fitting, teeth,
+    # tongue, hair) go: this figure has no face.
+    keep = {human.vertex_groups["body"].index}
     doomed = [v.index for v in human.data.vertices if not keep & {g.group for g in v.groups}]
     for modifier in list(human.modifiers):
         human.modifiers.remove(modifier)
@@ -170,6 +178,7 @@ def make_body():
     for polygon in human.data.polygons:
         polygon.use_smooth = True
 
+    plain_head(human, joints)
     rig = build_rig(joints)
     human.parent = rig
     skin = human.modifiers.new("skin", "ARMATURE")
@@ -179,6 +188,81 @@ def make_body():
     smooth.levels, smooth.render_levels = 0, 2  # the checks use the plain surface, renders a smooth one
     print(f"body: {len(human.data.vertices)} points, {len(human.vertex_groups)} bones, {top:.3f} m tall")
     return human, rig, joints, {"palm": palm}
+
+
+def plain_head(human, joints):
+    """Smooths the face and ears into a plain head. The back of the skull, which touches benches, stays."""
+    mesh = bmesh.new()
+    mesh.from_mesh(human.data)
+    bmesh.ops.holes_fill(mesh, edges=[e for e in mesh.edges if e.is_boundary], sides=0)
+    original = BVHTree.FromBMesh(mesh)
+    top = joints["HeadTop_End"].z
+    centre = Vector((0, joints["Head"].y - .012, top - .105))
+
+    def outer(direction):
+        hit, _, _, distance = original.ray_cast(centre + direction * .17, -direction, .17)
+        return .17 - distance if hit is not None else 0
+
+    def waves(d):
+        """Every product of x, y and z up to the sixth power: enough for a skull and a jaw, too few for a nose."""
+        x, y, z = d[:, 0], d[:, 1], d[:, 2]
+        return np.stack([x**(2*i) * y**j * z**k for i in range(4) for j in range(7) for k in range(7) if 2*i+j+k in (5, 6)], 1)
+
+    golden = math.pi * (3 - math.sqrt(5))
+    sphere = np.array([(math.cos(golden * i) * math.sqrt(1 - h * h), math.sin(golden * i) * math.sqrt(1 - h * h), h)
+                       for i in range(4000) for h in [1 - 2 * (i + .5) / 4000]])
+    radius = np.array([outer(Vector(d)) for d in sphere])
+    # What the fit must not follow: ears, eye sockets, the nose, and the neck below the jaw.
+    place = np.array(centre) + sphere * radius[:, None]
+    ears = (np.abs(place[:, 0]) > .066) & (sphere[:, 2] < .12) & (np.abs(sphere[:, 1]) < .62)
+    nose = (np.abs(place[:, 0]) < .022) & (sphere[:, 1] < -.6) & (np.abs(sphere[:, 2] + .25) < .30)
+    trust = np.where(ears | nose, .02, 1) * np.where(sphere[:, 2] < -.80, .15, 1)
+    good = (radius > 0)
+    terms = waves(sphere[good]) * trust[good, None]
+    fit, *_ = np.linalg.lstsq(terms, radius[good] * trust[good], rcond=1e-6)
+
+    def ease(low, high, value):
+        t = max(0.0, min(1.0, (value - low) / (high - low)))
+        return t * t * (3 - 2 * t)
+
+    changed = {}
+    for vertex in mesh.verts:
+        offset = vertex.co - centre
+        if vertex.co.z < centre.z - .118 or offset.length > .2:
+            continue
+        d = offset.normalized()
+        # All of the face and both ears, none of the crown's back, and a gradual start below the jaw.
+        amount = (1 - ease(-.10, .45, d.y)) if abs(offset.x) < .045 else (1 - ease(.45, .9, d.y))
+        lowest = centre.z - .118 + .055 * ease(-.1, .35, d.y)
+        amount *= ease(lowest, lowest + .03, vertex.co.z)
+        if amount > .001:
+            changed[vertex] = amount
+    # Unfold ears, lids and lips: every changed point moves to the middle of its neighbours, on a sphere.
+    mesh.verts.index_update()
+    turned = np.array([(vertex.co - centre).normalized()[:] for vertex in mesh.verts])
+    pairs = np.array([(vertex.index, edge.other_vert(vertex).index) for vertex in changed for edge in vertex.link_edges])
+    rows = [vertex.index for vertex in changed]
+    for _ in range(2500):
+        total = np.stack([np.bincount(pairs[:, 0], turned[pairs[:, 1], axis], len(turned)) for axis in range(3)], 1)[rows]
+        turned[rows] = total / np.linalg.norm(total, axis=1, keepdims=True)
+    radii = waves(turned[rows]) @ fit
+    moved = {}
+    for (vertex, amount), plain in zip(changed.items(), radii):
+        direction = Vector(turned[vertex.index])
+        kept = outer(direction)
+        moved[vertex] = centre + direction * (kept + (float(plain) - kept) * amount)
+    for vertex, point in moved.items():
+        vertex.co = point
+    for _ in range(12):  # ease the change into the skull and neck around it
+        eased = {vertex: vertex.co.lerp(sum((e.other_vert(vertex).co for e in vertex.link_edges), Vector()) / len(vertex.link_edges),
+                                        .5 * min(1, 2 * amount)) for vertex, amount in changed.items()}
+        for vertex, point in eased.items():
+            vertex.co = point
+    bmesh.ops.recalc_face_normals(mesh, faces=mesh.faces[:])
+    mesh.to_mesh(human.data)
+    mesh.free()
+    for polygon in human.data.polygons:
+        polygon.use_smooth = True
 
 
 PARENTS = {
@@ -519,7 +603,7 @@ def attach_fists(rig, body, fists, joints, material):
     return measurements
 
 
-def continuous_skin(body, joints, rest_surface):
+def continuous_skin(body, joints, rest_surface, muscles):
     """Keep a low-resolution collision cage and stitch the finished rendering surfaces."""
     skin = body.copy()
     skin.data = body.data.copy()
@@ -533,6 +617,10 @@ def continuous_skin(body, joints, rest_surface):
     # Store the subdivision correspondence before adding the new hand vertices.
     attr = skin.data.attributes.new("cage_point", "INT", "POINT")
     attr.data.foreach_set("value", np.arange(1, len(attr.data)+1, dtype=np.int32))
+    for name, values in muscles.items():
+        if name == "relief" or name.startswith("muscle:"):
+            layer = skin.data.attributes.get(name) or skin.data.attributes.new(name, "FLOAT", "POINT")
+            layer.data.foreach_set("value", values.astype(np.float32))
     body.hide_render = True
     mesh = bmesh.new()
     mesh.from_mesh(skin.data)
@@ -662,13 +750,13 @@ def continuous_skin(body, joints, rest_surface):
                 mesh.faces.new([lower[i],lower[j],upper[j],upper[i]]).smooth = True
         bridge(rings[-1], palm, stations, v)
 
-        # Use one continuous field across the cage, stitch and proximal palm.
+        # The forearm's colour runs out before the stitch, where the muscles turn to tendon.
         pigment = mesh.verts.layers.float["muscle:Forearms"]
         for vertex in mesh.verts:
             offset = vertex.co - wrist
             if offset.length < .15:
-                t = max(0, min(1, (.033 - offset.dot(frame.col[1])) / .15))
-                vertex[pigment] = t*t*(3-2*t)
+                t = max(0, min(1, (-.030 - offset.dot(frame.col[1])) / .07))
+                vertex[pigment] *= t*t*(3-2*t)
         if any(not edge.is_manifold for ring in [arm, *rings, palm]
                for vertex in ring for edge in vertex.link_edges):
             raise RuntimeError(f"{side} wrist stitch is open")
@@ -703,131 +791,21 @@ def continuous_skin(body, joints, rest_surface):
     link(inp.outputs[0], position.inputs["Geometry"])
     link(index.outputs["Attribute"], position.inputs["Selection"])
     link(sample.outputs["Value"], position.inputs["Position"])
-    link(position.outputs[0], out.inputs[0])
+    # Then the muscles, along the posed surface's own normals. A few millimetres of real shape gives
+    # the outline its bumps; the material adds the finer grooves from the height map.
+    raised = nodes.new("GeometryNodeSetPosition")
+    relief = nodes.new("GeometryNodeInputNamedAttribute")
+    relief.data_type = "FLOAT"
+    relief.inputs["Name"].default_value = "relief"
+    push = nodes.new("ShaderNodeVectorMath")
+    push.operation = "SCALE"
+    link(nodes.new("GeometryNodeInputNormal").outputs[0], push.inputs[0])
+    link(relief.outputs["Attribute"], push.inputs["Scale"])
+    link(position.outputs[0], raised.inputs["Geometry"])
+    link(push.outputs["Vector"], raised.inputs["Offset"])
+    link(raised.outputs[0], out.inputs[0])
     skin.modifiers.new("posed cage", "NODES").node_group = tree
     skin.hide_set(True)  # avoid evaluating the high-density mesh during cage checks
-
-
-# ---------------------------------------------------------------- muscles
-
-
-def dominant_bones(mesh):
-    names = {group.index: group.name for group in mesh.vertex_groups}
-    result = []
-    for vertex in mesh.data.vertices:
-        best = max(vertex.groups, key=lambda g: g.weight, default=None)
-        result.append(names[best.group] if best else "")
-    return result
-
-
-def along(point, head, tail):
-    """How far a point is along a bone (0 at the head, 1 at the tail) and its offset from the axis."""
-    axis = tail - head
-    t = (point - head).dot(axis) / axis.length_squared
-    return t, point - (head + axis * max(0.0, min(1.0, t)))
-
-
-def muscle_regions(rig, mesh):
-    """Each muscle group as a 0/1 value per vertex, from where it sits and which way the surface faces.
-
-    The figure faces -Y in its rest A-pose, with its left side at +X. The heights below were
-    measured on a figure whose knees, hip joints, neck and crown were at 0.48, 0.87, 1.43 and 1.68 m;
-    each point's height is first mapped onto that figure between the same landmarks.
-    """
-    bones = rig.data.bones
-    owner = dominant_bones(mesh)
-    regions = {group: [0.0] * len(mesh.data.vertices) for group in MUSCLES}
-    torso = {"Hips", "Spine", "Spine1", "Spine2", "Neck", "LeftShoulder", "RightShoulder"}
-    here = [0, bones["LeftLeg"].head_local.z, bones["LeftUpLeg"].head_local.z, bones["Neck"].head_local.z, bones["HeadTop_End"].head_local.z]
-    measured = [0, 0.48, 0.87, 1.43, 1.68]
-    shoulder_z = 1.385
-    for index, vertex in enumerate(mesh.data.vertices):
-        n = vertex.normal
-        p = Vector((vertex.co.x, vertex.co.y, float(np.interp(vertex.co.z, here, measured))))
-        bone = owner[index]
-        side = "Left" if p.x > 0 else "Right"
-        sign = 1 if side == "Left" else -1
-        ax = abs(p.x)
-        front, back = n.y < -0.35, n.y > 0.35
-
-        def mark(group):
-            regions[group][index] = 1.0
-
-        if bone in torso or bone.endswith("UpLeg") and p.z > 0.8:
-            if front and 1.22 < p.z < shoulder_z - 0.01 and 0.012 < ax < 0.2:
-                mark("Chest")
-            if front and 0.93 < p.z < 1.21 and ax < 0.075:
-                mark("Abs")
-            if 0.95 < p.z < 1.2 and 0.075 <= ax < 0.17 and not back:
-                mark("Obliques")
-            if (back or n.z > 0.45) and shoulder_z - 0.06 < p.z < 1.5 and ax < 0.15:
-                mark("Traps")
-            if back and 1.18 < p.z <= shoulder_z - 0.06 and ax < 0.1:
-                mark("Upper back")
-            if n.y > -0.2 and 1.04 < p.z < 1.32 and 0.08 < ax < 0.2:
-                mark("Lats")
-            if back and 0.93 < p.z < 1.1 and ax < 0.07:
-                mark("Lower back")
-            if back and 0.76 < p.z <= 0.95 and ax < 0.18:
-                mark("Glutes")
-        if bone in ("Neck", "Head") and 1.42 < p.z < 1.5 and not front:
-            mark("Neck")
-
-        arm = bones[f"{side}Arm"]
-        if bone in (f"{side}Shoulder", f"{side}Arm", f"{side}ArmSwing") and ax > 0.13:
-            t, offset = along(vertex.co, arm.head_local, arm.tail_local)
-            if t < 0.3 or (t < 0.4 and n.z > 0.3):
-                mark("Shoulders")
-            elif t < 0.95:
-                if n.y < 0:
-                    # Follow the belly down the anterior humerus. Taper into the
-                    # distal tendon and leave the cap of the deltoid silver.
-                    belly = max(0.0, 1 - ((t - 0.59) / 0.35) ** 2)
-                    facing = max(0.0, -offset.normalized().y)
-                    # Heat weights on the outer pec can favour the arm over any
-                    # individual spine bone. Keep the pigment within the arm section.
-                    radial_fade = max(0.0, min(1.0, (0.075 - offset.length) / 0.015))
-                    regions["Biceps"][index] = min(1.0, belly * facing * 1.8) * radial_fade
-                else:
-                    mark("Triceps")
-        if bone in (f"{side}ForeArm", f"{side}ForeArmRoll") or bone == f"{side}Hand" and along(vertex.co, bones[f"{side}Hand"].head_local, bones[f"{side}Hand"].tail_local)[0] < 0.15:
-            mark("Forearms")
-
-        thigh = bones[f"{side}UpLeg"]
-        if bone == f"{side}UpLeg" and p.z < 0.8:
-            t, _ = along(vertex.co, thigh.head_local, thigh.tail_local)
-            inward = -n.x * sign
-            if 0.08 < t < 0.92:
-                if inward > 0.55 and t < 0.75:
-                    mark("Adductors")
-                elif -inward > 0.65 and t < 0.4:
-                    mark("Abductors")
-                elif n.y < 0.1:
-                    mark("Quads")
-                elif t > 0.12:
-                    mark("Hamstrings")
-        shin = bones[f"{side}Leg"]
-        if bone == f"{side}Leg":
-            t, _ = along(vertex.co, shin.head_local, shin.tail_local)
-            if 0.08 < t < 0.72 and n.y > 0.15:
-                mark("Calves")
-    return regions
-
-
-def soften(mesh, values, rounds=3, gain=2.2):
-    """Feathers a region's edge over a few rings of neighbours so the glow fades out."""
-    values = np.array(values)
-    edges = np.array([e.vertices[:] for e in mesh.data.edges])
-    for _ in range(rounds):
-        total, count = values.copy(), np.ones_like(values)
-        np.add.at(total, edges[:, 0], values[edges[:, 1]])
-        np.add.at(total, edges[:, 1], values[edges[:, 0]])
-        np.add.at(count, edges[:, 0], 1)
-        np.add.at(count, edges[:, 1], 1)
-        values = total / count
-    # Feathering thins a small region out; lift it back so the middle of every muscle glows fully.
-    values = np.clip(values * gain, 0.0, 1.0)
-    return values * values * (3 - 2 * values)  # smoothstep: a solid middle with a soft edge
 
 
 def store(mesh, name, values):
@@ -858,8 +836,6 @@ def measure(rig, body, hand, tunnels):
     }
     feet = points[(points[:, 2] < 0.15) & (points[:, 0] > 0)]
     rig["ankle_height"] = bones["LeftFoot"].head_local.z - feet[:, 2].min()
-    rig["palm_rest.Left"] = hand["palm"]
-    rig["palm_rest.Right"] = Vector((-hand["palm"].x, hand["palm"].y, hand["palm"].z))
     # Where a held bar sits: the middle of the fist's tunnel, from the wrist along the hand and
     # out from the palm.
     for side, sign in (("Left", 1), ("Right", -1)):
@@ -873,75 +849,92 @@ def measure(rig, body, hand, tunnels):
 # ---------------------------------------------------------------- look and stage
 
 
-def glowing_material(name, base, metallic, roughness):
-    """Satin silver with a diffuse pigment and a low emission floor in worked regions."""
-    material = bpy.data.materials.new(name)
+def image(name, values, bits):
+    """A single-channel map as an image packed into the scene."""
+    size = values.shape[0]
+    made = bpy.data.images.new(name, size, size, alpha=False, float_buffer=bits == 16)
+    made.colorspace_settings.name = "Non-Color"
+    pixels = np.ones((size, size, 4), dtype=np.float32)
+    pixels[..., :3] = (values.astype(np.float32) / (2 ** bits - 1))[..., None]
+    made.pixels.foreach_set(pixels.ravel())
+    made.pack()
+    return made
+
+
+def figure_material(muscles):
+    """Matte grey clay, with the muscles' grooves and fibres, and red where a muscle works."""
+    material = bpy.data.materials.new("figure")
     material.use_nodes = True
     nodes, links = material.node_tree.nodes, material.node_tree.links
     shader = nodes["Principled BSDF"]
-    shader.inputs["Roughness"].default_value = roughness
-    glow = nodes.new("ShaderNodeAttribute")
-    glow.attribute_name = "glow"
-    mix = nodes.new("ShaderNodeMix")
-    mix.data_type = "RGBA"
-    mix.inputs["A"].default_value = (*base, 1)
+    shader.inputs["Roughness"].default_value = 0.62
+    shader.inputs["Specular IOR Level"].default_value = 0.35
+
+    def attribute(name):
+        node = nodes.new("ShaderNodeAttribute")
+        node.attribute_name = name
+        return node.outputs["Fac"]
+
+    def maths(operation, *values):
+        node = nodes.new("ShaderNodeMath")
+        node.operation = operation
+        for socket, value in zip(node.inputs, values):
+            if isinstance(value, (int, float)):
+                socket.default_value = value
+            else:
+                links.new(value, socket)
+        return node.outputs[0]
+
+    def texture(name, values, bits):
+        node = nodes.new("ShaderNodeTexImage")
+        node.image = image(name, values, bits)
+        node.interpolation = "Cubic" if bits == 16 else "Linear"
+        return node.outputs["Color"]
+
+    # The map holds the whole relief. The surface already has the part its points can carry, so only the
+    # rest is left for the bump. The fists have no relief and lie at the UV origin, off the map.
+    carved = attribute("carved")
+    height = maths("MULTIPLY", maths("SUBTRACT", texture("muscle height", muscles["height"], 16), 0.5), 0.012)
+    rest = maths("MULTIPLY", maths("SUBTRACT", height, attribute("relief")), carved)
+    bump = nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 1.0
+    bump.inputs["Distance"].default_value = 1.25
+    links.new(rest, bump.inputs["Height"])
+    links.new(bump.outputs["Normal"], shader.inputs["Normal"])
+
+    glow = attribute("glow")
     pigment = nodes.new("ShaderNodeRGB")
     pigment.name = "Muscle pigment"
     pigment.outputs[0].default_value = (*PIGMENTS[DEFAULT_PIGMENT], 1)
     material["pigments"] = PIGMENTS
     material["default_pigment"] = DEFAULT_PIGMENT
+    mix = nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.inputs["A"].default_value = (*GREY, 1)
     links.new(pigment.outputs[0], mix.inputs["B"])
-    links.new(glow.outputs["Fac"], mix.inputs["Factor"])
-    links.new(mix.outputs["Result"], shader.inputs["Base Color"])
-    strength = nodes.new("ShaderNodeMath")
-    strength.operation = "MULTIPLY"
-    strength.inputs[1].default_value = 0.055
-    links.new(glow.outputs["Fac"], strength.inputs[0])
+    links.new(glow, mix.inputs["Factor"])
+    # Dark lines where one muscle meets the next.
+    shade = maths("SUBTRACT", 1, maths("MULTIPLY", maths("MULTIPLY", texture("muscle grooves", muscles["sunken"], 8), carved), 0.30))
+    darken = nodes.new("ShaderNodeVectorMath")
+    darken.operation = "SCALE"
+    links.new(mix.outputs["Result"], darken.inputs[0])
+    links.new(shade, darken.inputs["Scale"])
+    links.new(darken.outputs["Vector"], shader.inputs["Base Color"])
     links.new(pigment.outputs[0], shader.inputs["Emission Color"])
-    links.new(strength.outputs["Value"], shader.inputs["Emission Strength"])
-    # Lit muscle reads as paint, not chrome.
-    metal = nodes.new("ShaderNodeMapRange")
-    metal.inputs["To Min"].default_value = metallic
-    metal.inputs["To Max"].default_value = 0.0
-    links.new(glow.outputs["Fac"], metal.inputs["Value"])
-    links.new(metal.outputs["Result"], shader.inputs["Metallic"])
-    # ...and matte, so a highlight can't wash the colour out.
-    rough = nodes.new("ShaderNodeMapRange")
-    rough.inputs["To Min"].default_value = roughness
-    rough.inputs["To Max"].default_value = 0.65
-    links.new(glow.outputs["Fac"], rough.inputs["Value"])
-    links.new(rough.outputs["Result"], shader.inputs["Roughness"])
-    return material
-
-
-def plain_material(name, colour, metallic, roughness):
-    material = bpy.data.materials.new(name)
-    material.use_nodes = True
-    shader = material.node_tree.nodes["Principled BSDF"]
-    shader.inputs["Base Color"].default_value = (*colour, 1)
-    shader.inputs["Metallic"].default_value = metallic
-    shader.inputs["Roughness"].default_value = roughness
+    links.new(maths("MULTIPLY", glow, 0.07), shader.inputs["Emission Strength"])
     return material
 
 
 def studio():
-    """The camera sees a dark backdrop, but the silver reflects a soft grey studio, top-lit.
-
-    A mirror-like finish reflecting a black world comes out patchy black; this gives it something
-    even to reflect, which is what makes metal read as smooth.
-    """
-    world = bpy.data.worlds.new("backdrop")
+    """An even white room: soft light from everywhere, a little more from above."""
+    world = bpy.data.worlds.new("studio")
     world.use_nodes = True
     nodes, links = world.node_tree.nodes, world.node_tree.links
-    output = nodes["World Output"]
-    seen = nodes["Background"]
-    seen.inputs["Color"].default_value = (*BACKDROP, 1)
-    lit = nodes.new("ShaderNodeBackground")
-    gradient = nodes.new("ShaderNodeValToRGB")  # darker below the horizon, brighter overhead
-    gradient.color_ramp.elements[0].position = 0.35
-    gradient.color_ramp.elements[0].color = (0.13, 0.135, 0.15, 1)
-    gradient.color_ramp.elements[1].position = 0.75
-    gradient.color_ramp.elements[1].color = (0.28, 0.29, 0.31, 1)
+    gradient = nodes.new("ShaderNodeValToRGB")
+    gradient.color_ramp.elements[0].position = 0.30
+    gradient.color_ramp.elements[0].color = (0.34, 0.345, 0.35, 1)
+    gradient.color_ramp.elements[1].position = 0.80
+    gradient.color_ramp.elements[1].color = (0.74, 0.75, 0.76, 1)
     coordinates = nodes.new("ShaderNodeTexCoord")
     split = nodes.new("ShaderNodeSeparateXYZ")
     height = nodes.new("ShaderNodeMapRange")
@@ -949,45 +942,39 @@ def studio():
     links.new(coordinates.outputs["Generated"], split.inputs[0])
     links.new(split.outputs["Z"], height.inputs["Value"])
     links.new(height.outputs["Result"], gradient.inputs["Fac"])
-    links.new(gradient.outputs["Color"], lit.inputs["Color"])
-    path = nodes.new("ShaderNodeLightPath")
-    choose = nodes.new("ShaderNodeMixShader")
-    links.new(path.outputs["Is Camera Ray"], choose.inputs["Fac"])
-    links.new(lit.outputs["Background"], choose.inputs[1])
-    links.new(seen.outputs["Background"], choose.inputs[2])
-    links.new(choose.outputs["Shader"], output.inputs["Surface"])
+    links.new(gradient.outputs["Color"], nodes["Background"].inputs["Color"])
     return world
 
 
 def stage():
+    """The camera, the lights, and a floor that shows only the shadows falling on it."""
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_EEVEE"
-    scene.render.resolution_x, scene.render.resolution_y = 720, 900
+    scene.render.engine = "CYCLES"
+    scene.render.resolution_x = scene.render.resolution_y = 1080
     scene.render.fps = 30
-    scene.eevee.shadow_ray_count = 4
-    scene.render.film_transparent = False
-    # Rolls bright highlights off gently without shifting the glow's hue.
-    scene.view_settings.view_transform = "AgX"
-    scene.view_settings.exposure = -0.35
+    scene.render.film_transparent = True  # render.sh puts BACKDROP behind the frames
+    scene.render.use_persistent_data = True
+    scene.render.image_settings.color_mode = "RGBA"
+    scene.cycles.use_denoising = True
+    scene.cycles.use_adaptive_sampling = True
+    scene.cycles.max_bounces = 4
+    scene.view_settings.view_transform = "Standard"  # keeps the red and the backdrop the colours they are given
     scene.world = studio()
 
-    bpy.ops.mesh.primitive_circle_add(vertices=96, radius=8, fill_type="NGON")
+    bpy.ops.mesh.primitive_plane_add(size=40)
     floor = bpy.context.object
     floor.name = "floor"
-    floor_material = plain_material("floor", FLOOR, 0.0, 1.0)
-    floor_material.node_tree.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = 0.0
-    floor.data.materials.append(floor_material)
+    floor.is_shadow_catcher = True
 
     rig = bpy.data.objects.new("lights", None)
     scene.collection.objects.link(rig)
     for name, energy, location, size in (
-        ("key", 245, (-2.2, -2.6, 3.2), 5.0),
-        ("fill", 185, (2.6, -1.6, 1.8), 5.0),
-        ("rim", 145, (0.8, 2.8, 2.8), 4.0),
+        ("key", 120, (-2.0, -2.4, 3.6), 2.4),
+        ("fill", 22, (3.0, -1.8, 1.8), 4.0),
+        ("rim", 60, (1.0, 2.8, 3.0), 2.5),
     ):
         light = bpy.data.lights.new(name, "AREA")
         light.energy, light.size = energy, size
-        light.use_shadow_jitter = True
         lamp = bpy.data.objects.new(name, light)
         lamp.location = location
         lamp.parent = rig
@@ -996,7 +983,7 @@ def stage():
         scene.collection.objects.link(lamp)
 
     camera = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
-    camera.data.lens = 50
+    camera.data.lens = 60
     scene.collection.objects.link(camera)
     scene.camera = camera
 
@@ -1011,28 +998,27 @@ def main():
         rig["hand_shape." + side] = shape
     fists = make_fists(shapes)
     # Capture the intact wrist skin before cutting out the open hands.
-    from mathutils.bvhtree import BVHTree
     body.modifiers["smooth"].levels = 2
     rest_surface = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
     body.modifiers["smooth"].levels = 0
     remove_hands(body, rig)
-    silver = glowing_material("silver", SILVER, 0.49, 0.49)
-    tunnels = attach_fists(rig, body, fists, joints, silver)
+    rig["palm_rest.Left"] = hand["palm"]
+    rig["palm_rest.Right"] = mirror(hand["palm"])
+    cache = os.environ["MANNEQUIN_CACHE"]
+    muscles = anatomy.cached(body, rig, os.path.join(cache, "bodyparts3d"), os.path.join(cache, "anatomy"))
+    finish = figure_material(muscles)
+    tunnels = attach_fists(rig, body, fists, joints, finish)
     measure(rig, body, hand, tunnels)
-    regions = muscle_regions(rig, body)
     for group in MUSCLES:
-        if group == "Biceps":
-            values = soften(body, regions[group], rounds=1, gain=1.15)
-        else:
-            values = soften(body, regions[group])
-        store(body, f"muscle:{group}", values)
-        print(f"{group}: {int(sum(regions[group]))} vertices")
+        store(body, f"muscle:{group}", muscles[f"muscle:{group}"][:len(body.data.vertices)])
     store(body, "glow", [0.0] * len(body.data.vertices))
+    store(body, "carved", [1.0] * len(body.data.vertices))
     body.data.materials.clear()
-    body.data.materials.append(silver)
-    continuous_skin(body, joints, rest_surface)
+    body.data.materials.append(finish)
+    continuous_skin(body, joints, rest_surface, muscles)
     stage()
     bpy.ops.wm.save_as_mainfile(filepath=out, compress=True)
 
 
-main()
+if __name__ == "__main__":
+    main()
