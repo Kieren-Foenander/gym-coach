@@ -523,9 +523,11 @@ def remove_hands(body, rig):
     for side in ("Left", "Right"):
         bone = rig.data.bones[side + "Hand"]
         along = (bone.tail_local - bone.head_local).normalized()
-        local = {v for v in mesh.verts if (v.co - bone.head_local).length < .095}
-        geom = list(local) + [e for e in mesh.edges if all(v in local for v in e.verts)]
-        geom += [f for f in mesh.faces if all(v in local for v in f.verts)]
+        # Kept in the mesh's order: a set's own order changes from run to run, and with it the finished points'.
+        local = [v for v in mesh.verts if (v.co - bone.head_local).length < .095]
+        chosen = set(local)
+        geom = local + [e for e in mesh.edges if all(v in chosen for v in e.verts)]
+        geom += [f for f in mesh.faces if all(v in chosen for v in f.verts)]
         bmesh.ops.bisect_plane(mesh, geom=geom, dist=1e-7, plane_no=along,
                                plane_co=bone.head_local - along * .032, clear_outer=True)
     mesh.to_mesh(body.data)

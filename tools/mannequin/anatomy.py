@@ -13,6 +13,7 @@ The body keeps its own surface, skeleton and skin weights, so it bends exactly a
 
 import collections
 import concurrent.futures
+import functools
 import math
 import os
 
@@ -23,6 +24,7 @@ from mathutils.bvhtree import BVHTree
 
 RANGE = 0.030  # the height map spans this much, in metres, with the plain skin in the middle
 SIZE = 4096  # the height map's side, about 0.6 mm to a pixel on this body
+STRIPS = concurrent.futures.ThreadPoolExecutor(8)  # blurs large images a strip at a time
 OUTSIDE, INSIDE = 0.010, 0.050  # how far out from the skin a ray starts, and how far in it looks (m)
 
 # The superficial muscles, and the catalogue's muscle groups each one lights up for.
@@ -324,16 +326,21 @@ def neighbours(mesh):
 def spread(values, links, rounds, fixed=None, target=None):
     """Averages each point with its neighbours, over and over. `fixed` weighs how hard a point holds to `target`."""
     here, there = links
-    count = np.bincount(here, minlength=len(values)).astype(float)
+    size = len(values)
+    order = np.argsort(here, kind="stable")
+    start = here[order]
+    slot = np.arange(len(start)) - np.searchsorted(start, start)
+    ring = np.full((slot.max() + 1, size), size)  # every point's neighbours, a row for each; `size` stands for none
+    ring[slot, start] = there[order]
     shape = (-1,) + (1,) * (values.ndim - 1)
+    count = np.maximum((ring < size).sum(axis=0), 1).astype(float).reshape(shape)
+    held = np.concatenate([values.astype(float), np.zeros((1, *values.shape[1:]))])
     for _ in range(rounds):
-        total = np.stack([np.bincount(here, weights=column[there], minlength=len(values)) for column in np.atleast_2d(values.T)], -1)
-        total = total.reshape(values.shape)
-        if fixed is None:
-            values = (values + total / np.maximum(count, 1).reshape(shape)) / 2
-        else:
-            values = (fixed.reshape(shape) * target + total) / (fixed + np.maximum(count, 1)).reshape(shape)
-    return values
+        total = held.take(ring[0], axis=0)
+        for row in ring[1:]:
+            total += held.take(row, axis=0)
+        held[:size] = (held[:size] + total / count) / 2 if fixed is None else (fixed.reshape(shape) * target + total) / (fixed.reshape(shape) + count)
+    return held[:size]
 
 
 def stand_like(body, rig, atlas):
@@ -521,7 +528,7 @@ def cached(body, rig, folder, store):
         height, sunken = maps(result)
         masks = {f"muscle:{name}": mask.astype(np.float32) for name, mask in outlines(result).items()}
         depth = bridge(result["vertex_height"], lambda values, step: spread(values, result["links"], (160, 40, 8)[step]))
-        relief = spread(SHAPE * limit(depth), result["links"], 12) + BELLY * (result["vertex_swell"] - .4)
+        relief = spread(SHAPE * limit(depth), result["links"], 12) + BELLY * (result["vertex_swell"] - .4) + trunk(result["at"], spread(result["vertex_flank"], result["links"], 10))
         relief = (relief * result["keep"]).astype(np.float32)
         os.makedirs(store, exist_ok=True)
         partial = f"{path}.{os.getpid()}.npz"
@@ -588,7 +595,7 @@ def carve(body, rig, folder):
     axis = (wrist - elbow) / np.linalg.norm(wrist - elbow)
     reach = (np.abs(plain) * (1, 0, 0) + plain * (0, 1, 1) - wrist) @ axis
     near = np.linalg.norm(np.abs(plain) * (1, 0, 0) + plain * (0, 1, 1) - wrist, axis=1) < .16
-    keep *= np.where(near, 1 - smoothstep(-.085, -.030, reach), 1)
+    keep *= np.where(near, 1 - smoothstep(-.065, -.015, reach), 1)
 
     # Second look, pixel by pixel in the body's UVs, for the grooves and fibres between those points.
     scene.render.engine = "CYCLES"
@@ -621,24 +628,38 @@ def carve(body, rig, folder):
         bpy.data.objects.remove(unused)
     owned = np.where(found, whole[np.clip(np.round(whose[..., 0]).astype(int), 0, len(names) - 1)], -1)
     owned = split(owned, hit, joined)
+    side = [index for index, name in enumerate(joined) if "oblique" in name or "serratus anterior" in name]
     line, crease, fibre = grooves(owned, hit, inside_uv, joined, names, whole, points, faces, owner)
     return {
         "names": names, "under": under, "links": links, "keep": keep, "shape": shape, "line": line, "crease": crease, "fibre": fibre,
         "height": height.astype(np.float32), "inside": inside_uv, "fade": flat[..., 1],
-        "swell": flat[..., 2], "vertex_swell": swell,
+        "swell": flat[..., 2], "vertex_swell": swell, "own": seen[..., :3], "at": at,
+        "flank": np.isin(owned, side).astype(np.float32), "vertex_flank": np.isin(shape, side).astype(float),
         "vertex_height": np.where(known, level - depth, np.nan),
     }
 
 
 def blur(values, radius):
     """Three box blurs either way, which is close to a Gaussian. Works in place of scipy, which Blender may lack."""
-    for axis in (0, 1):
+    values, size = np.asarray(values, np.float32), 2 * radius + 1
+
+    def strip(source, cells, axis):
+        part = np.ascontiguousarray(source[cells].T if axis == 0 else source[cells])
         for _ in range(3):
-            padded = np.pad(values, [(radius + 1, radius) if a == axis else (0, 0) for a in (0, 1)], mode="edge")
-            total = np.cumsum(padded, axis=axis, dtype=np.float64)
-            size = 2 * radius + 1
-            values = (np.take(total, range(size, total.shape[axis]), axis) - np.take(total, range(total.shape[axis] - size), axis)) / size
-            values = values.astype(np.float32)
+            total = np.empty((part.shape[0], part.shape[1] + size), np.float64)
+            total[:, :radius + 1], total[:, radius + 1:-radius], total[:, -radius:] = part[:, :1], part, part[:, -1:]
+            np.cumsum(total, axis=1, out=total)
+            part = ((total[:, size:] - total[:, :-size]) / size).astype(np.float32)
+        return cells, part.T if axis == 0 else part
+
+    for axis in (0, 1):
+        cuts = [slice(start, start + 128) for start in range(0, values.shape[1 - axis], 128)]
+        cells = [(slice(None), cut) if axis == 0 else (cut, slice(None)) for cut in cuts]
+        jobs = [functools.partial(strip, values, where, axis) for where in cells]
+        result = np.empty_like(values)
+        for where, part in STRIPS.map(lambda job: job(), jobs) if len(jobs) > 8 else (job() for job in jobs):
+            result[where] = part
+        values = result
     return values
 
 
@@ -681,6 +702,41 @@ POLES = {
 }
 # Fibres that do not run along their muscle's length.
 RUNS = {"{} external oblique": (-.55, -.45, -.75), "{} serratus anterior": (.25, -.90, -.35), "{} rectus abdominis": (0, 0, 1)}
+
+
+# How two neighbours meet, as (line, crease) next to 1 for the rest. Some muscles run into each other
+# without a hard line; the chest hangs over what lies below it. The first pair that fits counts.
+MEETINGS = (
+    ("pectoralis", "abdominis", .45, 2.4), ("pectoralis", "oblique", .40, 2.2), ("pectoralis", "pectoralis", .45, .5),
+    ("latissimus", "oblique", .25, .8), ("latissimus", "longissimus", .45, .9), ("latissimus", "iliocostalis", .45, .9),
+    ("oblique", "abdominis", .55, 1.3), ("abdominis", "abdominis", .60, 1.2), ("deltoid", "deltoid", .60, .8),
+    ("deltoid", "trapezius", .55, .9), ("trapezius", "infraspinatus", .80, 1.3), ("trapezius", "latissimus", .60, 1.0),
+    ("gluteus", "", .55, .9), ("trapezius", "", .55, .9),
+)
+
+
+def meeting(joined):
+    """The strength of the line and of the crease for every two shapes."""
+    line, crease = np.ones((len(joined) + 1,) * 2, np.float32), np.ones((len(joined) + 1,) * 2, np.float32)
+    for one, other, thin, deep in reversed(MEETINGS):
+        a = [i for i, name in enumerate(joined) if one in name]
+        b = [i for i, name in enumerate(joined) if other in name]
+        for pair in (np.ix_(a, b), np.ix_(b, a)):
+            line[pair], crease[pair] = thin, deep
+    return line, crease
+
+
+def trunk(place, flank):
+    """What the bones add to the torso, in metres: the furrow of the spine between its two long muscles, and the ribs.
+
+    `flank` is 1 where the muscles of the side lie, the only place where ribs show."""
+    x, y, z = np.abs(place[..., 0]), place[..., 1], place[..., 2]
+    back = smoothstep(.0, .03, y) * smoothstep(.90, .96, z) * (1 - smoothstep(1.27, 1.36, z))
+    spine = .0024 * np.exp(-((x - .034) / .017) ** 2) - .0052 * np.exp(-(x / .011) ** 2)
+    side = flank * smoothstep(.095, .115, x) * smoothstep(-.105, -.075, y) * (1 - smoothstep(.005, .035, y))
+    side = side * smoothstep(1.00, 1.04, z) * (1 - smoothstep(1.13, 1.17, z))
+    ribs = .0017 * np.sin(2 * np.pi * (z - .6 * y) / .031)
+    return (back * spine + side * ribs).astype(np.float32)
 
 
 def parts(names):
@@ -730,9 +786,9 @@ def split(owned, hit, joined):
 def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
     """The clean line between muscles, the wider crease it lies in, and the fibres, each from 0 (skin) to 1 (deepest)."""
     def borders(owned, radius):
-        """Which shape rules each pixel, and how clearly: 0 where two shapes meet, 1 well inside one."""
+        """Which shape rules each pixel, which comes next, and how clearly: 0 where two shapes meet, 1 well inside one."""
         first, second = np.zeros(owned.shape, np.float32), np.zeros(owned.shape, np.float32)
-        ruler, pad = np.full(owned.shape, -1), radius * 4
+        ruler, rival, pad = np.full(owned.shape, -1), np.full(owned.shape, -1), radius * 4
         order = np.argsort(owned, axis=None, kind="stable")
         ranks = owned.ravel()[order]
 
@@ -746,23 +802,25 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
             for index, box, share in pool.map(share_of, np.unique(ranks[ranks >= 0])):
                 a, b = first[box], second[box]
-                won = share > a
+                won, next_best = share > a, share > b
+                rival[box] = np.where(won, ruler[box], np.where(next_best, index, rival[box]))
                 second[box] = np.where(won, a, np.maximum(b, share))
                 first[box] = np.where(won, share, a)
                 ruler[box] = np.where(won, index, ruler[box])
         clear = np.where(first > 0, (first - second) / np.maximum(first + second, 1e-3), 1)
-        return ruler, clear
+        return ruler, rival, clear
 
     owned = np.where(inside, owned, -1)
-    tidy, _ = borders(owned, 10)
+    tidy, _, _ = borders(owned, 10)
     tidy = np.where(inside, tidy, -1)
-    tidy, sharp = borders(tidy, 3)
-    _, wide = borders(np.where(inside, tidy, -1), 10)
+    tidy, close, sharp = borders(tidy, 3)
+    ruler, far, wide = borders(np.where(inside, tidy, -1), 10)
+    thin, deep = meeting(joined)
     # The lines come and go a little, as if drawn by hand.
     x, y, z = np.moveaxis(hit[..., :3], -1, 0)
-    pressure = .58 + .42 * np.sin(x * 61 + 1.7 * np.sin(z * 37)) * np.sin(z * 47 + 1.3 * np.sin(y * 53))
-    line = (1 - np.clip(sharp / .85, 0, 1)) ** 1.5 * np.where(hit[..., 3] > 0, pressure, .8)
-    crease = (1 - np.clip(wide, 0, 1)) ** 1.6
+    pressure = .22 + .78 * smoothstep(-.55, .45, np.sin(x * 43 + 1.7 * np.sin(z * 31)) * np.sin(z * 38 + 1.3 * np.sin(y * 41)))
+    line = (1 - np.clip(sharp / .85, 0, 1)) ** 1.5 * np.where(hit[..., 3] > 0, pressure, .6) * blur(thin[tidy, close], 4)
+    crease = (1 - np.clip(wide, 0, 1)) ** 1.6 * blur(deep[ruler, far], 6) * (.45 + .55 * pressure)
 
     fibre = np.zeros(owned.shape, np.float32)
     random = np.random.default_rng(11)
@@ -825,23 +883,27 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
 
 
 # How much rounder some muscles stand than the rest.
-FULLER = {"pectoralis": 2.1, "latissimus": 1.25, "deltoid": 1.15, "gluteus maximus": 1.2, "trapezius": .8, "abdominis": 1.1, "oblique": .5,
+FULLER = {"pectoralis": 2.5, "latissimus": 1.25, "deltoid": 1.15, "gluteus maximus": .6, "trapezius": .8, "abdominis": 1.1, "oblique": .5,
           "extensor": .7, "flexor": .7, "sternocleidomastoid": .7}
 
 
 def bellies(shape, links, joined):
     """How far each point stands on its muscle's belly: about 0 where muscles meet, 1 in the middle of a broad one."""
     near, far, gain = np.zeros(len(shape)), np.zeros(len(shape)), np.ones(len(shape))
-    for index in np.unique(shape[shape >= 0]):
-        own = (shape == index).astype(float)
-        close = spread(own, links, 24)
-        near = np.where(own > 0, close, near)
-        far = np.where(own > 0, spread(close, links, 170), far)
-        gain = np.where(own > 0, next((more for part, more in FULLER.items() if part in joined[index]), 1), gain)
+
+    def belly(index):
+        close = spread((shape == index).astype(float), links, 24)
+        return index, close, spread(close, links, 170)
+
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        for index, close, wide in pool.map(belly, np.unique(shape[shape >= 0])):
+            own = shape == index
+            near[own], far[own] = close[own], wide[own]
+            gain[own] = next((more for part, more in FULLER.items() if part in joined[index]), 1)
     return spread(gain * (.5 * smoothstep(.4, 1, near) + .5 * smoothstep(.15, 1, far)), links, 4)
 
 
-BELLY, CREASE, LINE, FIBRE, SHAPE = .0060, .0018, .0009, .00045, .55  # metres; SHAPE is how much of the atlas's own depth is used
+BELLY, CREASE, LINE, FIBRE, SHAPE = .0060, .0018, .0009, .0006, .55  # metres; SHAPE is how much of the atlas's own depth is used
 
 
 def limit(height):
@@ -868,7 +930,7 @@ def maps(result):
     """The height map, and how dark each spot is for lying in a groove. Both reach past the seams."""
     inside = result["inside"].astype(np.float32)
     depth = bridge(np.where(result["inside"], result["height"], np.nan), lambda values, step: blur(values, (40, 14, 5)[step]))
-    base = SHAPE * limit(depth) + BELLY * (result["swell"] - .4)
+    base = SHAPE * limit(depth) + BELLY * (result["swell"] - .4) + trunk(result["own"], blur(result["flank"], 14))
     # Carry the edges outwards so that filtering across a seam never picks up the empty background.
     filled = base * inside
     for radius in (24, 8, 3, 1):
@@ -876,7 +938,7 @@ def maps(result):
         filled = np.where(inside > 0, base, np.where(weight > 1e-3, blur(base * inside, radius) / np.maximum(weight, 1e-3), filled))
     fade = np.where(inside > 0, result["fade"], blur(result["fade"] * inside, 3) / np.maximum(blur(inside, 3), 1e-3))
     height = blur(filled.astype(np.float32), 7) - CREASE * result["crease"] - LINE * result["line"] - FIBRE * result["fibre"]
-    dark = np.clip(.44 * result["line"] + .34 * result["crease"] + .24 * result["fibre"], 0, 1)
+    dark = np.clip(.38 * result["line"] + .34 * result["crease"] + .30 * result["fibre"], 0, 1)
     return (height * fade).astype(np.float32), (dark * fade).astype(np.float32)
 
 
@@ -915,4 +977,7 @@ def outlines(result):
         # Brightest on the belly, and running out softly towards the edge.
         near, deep = spread(inside, links, 45), spread(inside, links, 220)
         masks[name] = smoothstep(.06, .92, near) * (.55 + .45 * smoothstep(.25, .85, deep / max(deep.max(), 1e-6)))
+        if name == "Upper back":  # it works between the shoulder blades, not up the neck, and the spine stays bare
+            x, _, z = result["at"].T
+            masks[name] *= (1 - .85 * smoothstep(1.22, 1.32, z)) * (1 - .6 * np.exp(-(x / .012) ** 2))
     return masks
