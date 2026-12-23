@@ -55,7 +55,8 @@ const PIECES = {
       }
       return bar
     },
-    part: () => "bar",
+    // The shaft keeps its thickness whatever the figure's scale, because the hands are made for it.
+    part: (mesh) => (/plate|insert|numbers/.test(mesh.name) ? "plates" : "bar"),
     describe: async () => {
       const { VARIANTS } = await source("assets/olympic-barbell/index.js")
       const { plateSpec } = await source("assets/iron-plates/index.js")
@@ -65,6 +66,7 @@ const PIECES = {
         shaftRadius: variant.shaftD / 2,
         inner: variant.innerCollars / 2,
         half: variant.overall / 2,
+        flange: variant.flange,
         plateRadius: Math.max(0.034, ...plates.map((plate) => plate.D / 2)),
         plateThickness: plates.reduce((sum, plate) => sum + plate.T, 0),
       }
@@ -106,6 +108,7 @@ const PIECES = {
         // The angled end: where it starts, which way it runs, and the stretch of it covered by the grip.
         bend: bar.half,
         drop: angle,
+        shaftRadius: bar.r,
         endLength: bar.endLen,
         travel: bar.travel,
         cableRadius: cable.d / 2,

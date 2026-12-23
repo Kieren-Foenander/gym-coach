@@ -10,12 +10,16 @@ See README.md for the spec format.
 
 import json
 import math
+import os
 import sys
 
 import bpy
 import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import models  # noqa: E402
 
 STEEL = (0.32, 0.33, 0.36)
 IRON = (0.018, 0.019, 0.022)
@@ -470,13 +474,30 @@ def pose_arm(side, grip_point, pole, grip, torso, bar=Vector((1, 0, 0)), contact
 
 
 def material(name, colour, metallic, roughness):
+    """The figure's own matte grey for all equipment. A part's colour only sets how light its grey is."""
     made = bpy.data.materials.new(name)
     made.use_nodes = True
     shader = made.node_tree.nodes["Principled BSDF"]
-    shader.inputs["Base Color"].default_value = (*colour, 1)
-    shader.inputs["Metallic"].default_value = metallic
-    shader.inputs["Roughness"].default_value = roughness
+    tone = 0.80 + 0.35 * min(1.0, sum(colour) / 3 / 0.30)
+    shader.inputs["Base Color"].default_value = (0.265 * tone, 0.283 * tone, 0.292 * tone, 1)
+    shader.inputs["Metallic"].default_value = 0.0
+    shader.inputs["Roughness"].default_value = 0.58
+    shader.inputs["Specular IOR Level"].default_value = 0.35
     return made
+
+
+def model_finish():
+    """gym3d's finish slots in the same grey: upholstery and rubber a shade darker, bare metal a shade lighter."""
+    made = {}
+
+    def finish(slot):
+        dark = {"upholstery", "rubber", "plastic", "sheaves", "stack", "grips"}
+        light = {"metal", "hardware", "shaft", "sleeves", "insert", "wire", "accent", "bushing"}
+        kind, colour = ("model dark", PAD) if slot in dark else ("model metal", STEEL) if slot in light else ("model frame", (.12, .12, .13))
+        if kind not in made:
+            made[kind] = material(kind, colour, 0, .6)
+        return made[kind]
+    return finish
 
 
 def cylinder(name, radius, depth, x, finish, parent):
@@ -505,8 +526,12 @@ class Barbell:
     INNER = 0.65  # half the length of the bare shaft between the collars
     PLATE = 0.225
     fit_width = 1.1
+    plate_span = (0.05, 0.11)  # where the plates are, out from the end of the bare shaft
 
-    def __init__(self, plate_radius=None):
+    def __init__(self, plate_radius=None, plates=None):
+        if plates is not None:
+            self.load_model(plates)
+            return
         self.PLATE = plate_radius if plate_radius is not None else self.PLATE
         steel = material("steel", STEEL, 0.9, 0.3)
         iron = material("iron", IRON, 0.3, 0.55)
@@ -517,6 +542,31 @@ class Barbell:
             cylinder("collar", 0.03, 0.04, sign * (self.INNER + 0.02), steel, self.root)
             cylinder("sleeve", 0.025, 0.4, sign * (self.INNER + 0.24), steel, self.root)
             cylinder("plate", self.PLATE, 0.055, sign * (self.INNER + 0.08), iron, self.root)
+        self.centre = Vector()
+
+    def load_model(self, plates):
+        """gym3d's Olympic bar with iron plates (kilograms, inside out). The checks use cylinders of its sizes."""
+        model = models.Model("olympic-barbell", {"plates": plates}, model_finish())
+        data, scale = model.data, model.scale
+        self.root = model.root
+        self.root.scale = (1, 1, 1)
+        # Shorter and with smaller plates for the figure's size, but as thick as the fists are made for.
+        model.parts["bar"].scale = (scale, self.SHAFT / data["shaftRadius"], self.SHAFT / data["shaftRadius"])
+        model.parts["plates"].scale = (scale, scale, scale)
+        for part in model.parts:
+            for mesh in model.meshes[part]:
+                mesh.location.z = -0.034  # gym3d rests the bar on its collars; the animator moves its axis
+        self.INNER, self.PLATE = data["inner"] * scale, data["plateRadius"] * scale
+        self.fit_width = data["half"] * scale
+        flange, thick = data["flange"] * scale, data["plateThickness"] * scale
+        self.plate_span = (flange, flange + thick)
+        unseen = material("stand-in", STEEL, 0, 1)
+        parts = [cylinder("shaft", self.SHAFT, 2 * self.INNER, 0, unseen, self.root)]
+        for sign in (1, -1):
+            parts.append(cylinder("sleeve", 0.026, self.fit_width - self.INNER, sign * (self.INNER + self.fit_width) / 2, unseen, self.root))
+            parts.append(cylinder("plate", self.PLATE, thick, sign * (self.INNER + flange + thick / 2), unseen, self.root))
+        for part in parts:
+            part.hide_render = True
         self.centre = Vector()
 
     def move(self, centre, frame):
@@ -555,7 +605,7 @@ class Barbell:
         radial = np.hypot(rel[:, 1], rel[:, 2])
         x = np.abs(rel[:, 0])
         in_shaft = (radial < self.SHAFT - 0.002) & (x < self.INNER) & ~hand_mask
-        in_plate = (radial < self.PLATE) & (x > self.INNER + 0.05) & (x < self.INNER + 0.11)
+        in_plate = (radial < self.PLATE) & (x > self.INNER + self.plate_span[0]) & (x < self.INNER + self.plate_span[1])
         return int(in_shaft.sum()), int(in_plate.sum()), float((radial[~hand_mask & (x < self.INNER)] - self.SHAFT).min())
 
 
@@ -1220,6 +1270,191 @@ class CableStation:
                     problems.add(frame, label + " crosses the body", delta.length - distance)
                     break
         samples.append(np.array(self.bounds + [eye for _, eye in self.lines]))
+
+
+class PulldownMachine:
+    """gym3d's selectorized lat pulldown: a cranked bar on a cable over two pulleys, lifting a stack.
+
+    `at` is the middle of the seat on the floor plan; the user faces -Y. Keys give `bar_at`, the world
+    Y and Z of the middle of the bar, and `grip_out`, how far along the bar's angled end each hand holds.
+    The rest follows: the bar hangs along its cable, and the stack rises by the cable drawn out.
+    """
+
+    LINE = .0032
+
+    def __init__(self, config):
+        options = {"gripRadius": Barbell.SHAFT / models.SCALE, "selectedPlate": config.get("plate", 9),
+                   "thighPad": config.get("thigh_pad", 2), "seatHeight": config.get("seat_height", 0)}
+        finish = model_finish()
+        self.model = models.Model("lat-pulldown", options, finish)
+        self.data, scale = self.model.data, self.model.scale
+        self.scale = scale
+        self.restraints, self.lines, self.pull = [], [], []
+        update()
+        seat = np.array(self.model.triangles("seat")[0])
+        middle = (seat.min(axis=0) + seat.max(axis=0)) / 2
+        # Turned about to face the way the figure does.
+        self.model.root.rotation_euler = (0, 0, math.pi)
+        x, y = config["at"]
+        self.model.root.location = (x + middle[0], y + middle[1], 0)
+        update()
+        seat = np.array(self.model.triangles("seat")[0])
+        self.seat_low, self.seat_high = seat.min(axis=0), seat.max(axis=0)
+        rollers = np.array(self.model.triangles("rollers")[0])
+        self.roller = (rollers.min(axis=0) + rollers.max(axis=0)) / 2
+        self.roller_radius = np.ptp(rollers[:, 2]) / 2
+        self.roller_span = (np.abs(rollers[:, 0]).min(), np.abs(rollers[:, 0]).max())
+        self.frame_tree = BVHTree.FromPolygons(*self.model.triangles("frame", "seat"), all_triangles=True)
+        self.front = self.model.world(self.data["front"]["centre"]), self.data["front"]["radius"] * scale
+        self.tower = self.model.world(self.data["tower"]["centre"]), self.data["tower"]["radius"] * scale
+        self.rest_eye = self.model.world(self.data["eye"])
+        self.model.hang("bar", self.data["eye"])
+        bar = self.model.parts["bar"]
+        bar.rotation_mode = "XYZ"  # an imported part turns by quaternion and would ignore the tilt
+        update()
+        self.bar_shape = np.array([bar.matrix_world.inverted() @ Vector(p) for p in self.model.triangles("bar")[0]])
+        cable = finish("cable")
+        # The run over the pulleys never moves. Its two ends do: down to the bar, and down to the stack.
+        front, radius = self.front
+        tower, small = self.tower
+        over = [front + Vector((0, math.cos(a), math.sin(a))) * radius for a in np.linspace(-.12, math.pi / 2, 14)]
+        behind = [tower + Vector((0, -math.sin(a), math.cos(a))) * small for a in np.linspace(0, math.pi / 2, 12)]
+        self.fixed = self.curve([*over, *behind], cable)
+        self.drop = CableStation.part("cable to the bar", self.LINE, cable)
+        self.rise = CableStation.part("cable to the stack", self.LINE, cable)
+        self.stem = self.model.world(self.data["stem"])
+        self.behind = tower + Vector((0, -small, 0))
+        unseen = material("stand-in", STEEL, 0, 1)
+        self.handles = {side: CableStation.part("attachment grip", Barbell.SHAFT, unseen) for side in SIDES}
+        for part in self.handles.values():
+            part.hide_render = True
+        self.slack = self.drawn(self.rest_eye)
+
+    def curve(self, points, finish):
+        data = bpy.data.curves.new("cable run", "CURVE")
+        data.dimensions, data.bevel_depth, data.use_fill_caps = "3D", self.LINE, True
+        line = data.splines.new("POLY")
+        line.points.add(len(points) - 1)
+        for target, point in zip(line.points, points):
+            target.co = (*point, 1)
+        data.materials.append(finish)
+        thing = bpy.data.objects.new("cable run", data)
+        scene.collection.objects.link(thing)
+        return thing
+
+    def tangent(self, point):
+        """Where a straight cable to `point` leaves the front pulley, on the user's side of it."""
+        centre, radius = self.front
+        away = point - centre
+        away.x = 0
+        distance = away.length
+        spread = math.acos(radius / distance)
+        towards = math.atan2(away.z, away.y)
+        angle = towards + spread
+        return centre + Vector((0, math.cos(angle), math.sin(angle))) * radius, angle
+
+    def drawn(self, eye):
+        """How much cable is out in front of the top of the pulley."""
+        leave, angle = self.tangent(eye)
+        return (eye - leave).length + (math.pi / 2 - angle) * self.front[1]
+
+    def pose(self, span, torso, grips, frame, gaps, problems):
+        data, scale = self.data, self.scale
+        y, z = span.sample("bar_at")
+        middle = Vector((self.rest_eye.x, y, z))
+        # The cable, the chain and the bar's middle hang in one straight line.
+        up = (self.tangent(middle)[0] - middle).normalized()
+        eye = middle + up * data["hang"] * scale
+        tilt = math.atan2(-up.y, up.z)
+        bar = self.model.parts["bar"]
+        inverse = self.model.root.matrix_world.inverted()
+        bar.location = inverse @ eye
+        bar.rotation_euler = (-tilt, 0, 0)  # the machine is turned half round
+        lift = self.drawn(eye) - self.slack
+        lifted = self.model.parts["lifted"]
+        lifted.location.z = lift / scale
+        for part, channels in ((bar, ("location", "rotation_euler")), (lifted, ("location",))):
+            for channel in channels:
+                part.keyframe_insert(channel, frame=frame)
+        if lift < -.0005:
+            problems.add(frame, "the weight stack is pulled below its rest", -lift)
+        if lift > data["travel"] * scale:
+            problems.add(frame, "the bar goes past the machine's travel", lift - data["travel"] * scale)
+        self.pull.append(lift)
+        leave, _ = self.tangent(eye)
+        set_segment(self.drop, leave, eye, frame)
+        set_segment(self.rise, self.behind, self.stem + Vector((0, 0, lift)), frame)
+        self.lines = [(leave, eye)]
+        turn_bar = Matrix.Rotation(tilt, 3, "X")
+        out = span.sample("grip_out", .16)
+        start, end = .07, data["endLength"] * scale - .012  # clear of the bend and of the end collar
+        for side, sign in SIDES.items():
+            axis = turn_bar @ Vector((math.cos(data["drop"]), 0, -sign * math.sin(data["drop"])))
+            bend = middle + Vector((sign * data["bend"] * scale, 0, 0))
+            grip = bend + axis * sign * out
+            pole = torso.direction(span.sample("elbows", [.4, -.3, -1]), sign)
+            gaps.append((side + " pulldown grip", pose_arm(side, grip, pole, "pronated", torso, axis)))
+            set_segment(self.handles[side], bend + axis * sign * start, bend + axis * sign * end, frame)
+            tucked(side, torso, problems, frame)
+        self.bar_line = [middle + turn_bar @ Vector((s * data["bend"] * scale, 0, 0)) for s in (-1, 1)]
+        self.bar_ends = {side: (self.bar_line[1 if sign > 0 else 0],
+                                self.bar_line[1 if sign > 0 else 0] + (turn_bar @ Vector((sign * math.cos(data["drop"]), 0, -math.sin(data["drop"]))))
+                                * data["endLength"] * scale) for side, sign in SIDES.items()}
+
+    def check_grips(self, grips, frame, problems):
+        update()
+        check_rendered_grips(self.handles, grips, frame, problems)
+
+    def check(self, points, faces, frame, problems, samples):
+        skin = BVHTree.FromPolygons(points, faces, all_triangles=True)
+        # The seat: sat on, not sunk into and not hovered over.
+        over = np.all((points[:, :2] > self.seat_low[:2]) & (points[:, :2] < self.seat_high[:2]), axis=1)
+        height = (points[over, 2] - self.seat_high[2]).min(initial=1)
+        if height < -.025:
+            problems.add(frame, "the body sinks into the machine's seat", -height)
+        if height > .010:
+            problems.add(frame, "the body leaves the machine's seat", height)
+        # The rollers hold both thighs down.
+        away = np.hypot(points[:, 1] - self.roller[1], points[:, 2] - self.roller[2]) - self.roller_radius
+        for side, sign in SIDES.items():
+            across = points[:, 0] * sign
+            under = (across > self.roller_span[0]) & (across < self.roller_span[1])
+            gap = away[under].min(initial=1)
+            if gap < -.012:
+                problems.add(frame, side + " thigh roller sinks into the leg", -gap)
+            if gap > .012:
+                problems.add(frame, side + " thigh roller loses the leg", gap)
+        # The grips are checked against plain stand-ins, so the bar that is drawn has to be where they are.
+        turn = np.array(self.model.parts["bar"].matrix_world)
+        drawn = self.bar_shape @ turn[:3, :3].T + turn[:3, 3]
+        for side, (start, end) in self.bar_ends.items():
+            axis = np.array(end - start)
+            along = (drawn - np.array(start)) @ axis / (axis @ axis)
+            held = drawn[(along > .25) & (along < .85)]
+            away = np.linalg.norm(held - np.array(start) - along[(along > .25) & (along < .85), None] * axis, axis=1)
+            miss = abs(np.percentile(away, 90) - Barbell.SHAFT) if len(away) else 1  # the sleeve, not the tube in it
+            if miss > .002:
+                problems.add(frame, side + " end of the drawn bar is not in the hand", miss)
+        # Nothing else of the machine touches him.
+        crossed = [pair for pair in self.frame_tree.overlap(skin)
+                   if points[faces[pair[1]], 2].min() > self.seat_high[2] + .06 or points[faces[pair[1]], 2].max() < self.seat_low[2] - .03]
+        if crossed:
+            problems.add(frame, "the machine's frame crosses the body", .001)
+        (left, right) = self.bar_line
+        for start, end in ((left, right), *self.bar_ends.values()):
+            axis = np.array(end - start)
+            t = np.clip((points - np.array(start)) @ axis / (axis @ axis), 0, 1)
+            distance = np.linalg.norm(points - np.array(start) - t[:, None] * axis, axis=1).min()
+            if distance < Barbell.SHAFT + .002:
+                problems.add(frame, "the pulldown bar crosses the body", Barbell.SHAFT + .002 - distance)
+        for start, end in self.lines:
+            hit, _, _, distance = skin.ray_cast(start, (end - start).normalized(), (end - start).length)
+            if hit is not None:
+                problems.add(frame, "cable line crosses the body", distance)
+        if frame == self.frame_count and abs(self.pull[-1] - self.pull[0]) > .04:
+            problems.add(frame, "the weight stack jumps where the loop restarts", abs(self.pull[-1] - self.pull[0]))
+        samples.append(np.array([*self.seat_low, *self.seat_high]).reshape(2, 3))
+        samples.append(np.array([point for ends in self.bar_ends.values() for point in ends]))
 
 
 class AnkleCable(CableStation):
@@ -4062,7 +4297,10 @@ class PullStation:
 
 
 class Bench:
-    def __init__(self, at, length=1.2, angle=None, support="back", width=.30, straddle_frame=False):
+    def __init__(self, at, length=1.2, angle=None, support="back", width=.30, straddle_frame=False, model=None):
+        if model:
+            self.load_model(at, model)
+            return
         self.top, self.length, self.width = Vector(at), length, width
         pad = material("pad", PAD, 0.0, 0.7)
         frame = material("frame", IRON, 0.6, 0.4)
@@ -4118,6 +4356,23 @@ class Bench:
             box("bench leg", (0.06, 0.06, z - 0.14), (x, leg_y, (z - 0.14) / 2), frame)
             box("bench foot", (0.42, 0.07, 0.04), (x, leg_y, 0.02), frame)
 
+    def load_model(self, at, piece):
+        """A gym3d bench whose pad's top centre is at `at`, scaled so that its pad is that high. Its feet are at -Y."""
+        if piece != "olympic-flat-bench":
+            raise ValueError(f"Unknown bench model {piece}")
+        model = models.Model(piece, {}, model_finish())
+        top = Vector(model.data["padTop"])
+        model.root.scale = (at[2] / top.z,) * 3
+        model.root.location = Vector((at[0], at[1], 0)) - Vector((top.x, top.y, 0)) * model.root.scale.x
+        update()
+        self.top, self.chest_support, self.pads = Vector(at), False, []
+        points = np.array(model.triangles("pad")[0])
+        self.width, self.length = np.ptp(points[:, 0]), np.ptp(points[:, 1])
+        # The bar must miss the uprights and their hooks as well as the pad.
+        self.surfaces = [BVHTree.FromPolygons(*model.triangles("pad", "frame"), all_triangles=True)]
+        self.outline = np.array([mesh.matrix_world @ Vector(corner) for meshes in model.meshes.values()
+                                 for mesh in meshes for corner in mesh.bound_box])
+
     @staticmethod
     def surface(part):
         points = [part.matrix_world @ v.co for v in part.data.vertices]
@@ -4126,9 +4381,11 @@ class Bench:
     def check_apparatus(self, roots, frame, problems):
         for root in roots:
             for part in root.children:
+                if part.type != "MESH":  # a model's parts hang from empties and have stand-ins here
+                    continue
                 moving = self.surface(part)
                 if any(pad.overlap(moving) for pad in self.surfaces):
-                    problems.add(frame, f"{part.name} intersects the bench pad", 1, "intersection")
+                    problems.add(frame, f"{part.name} intersects the bench{' pad' if not hasattr(self, 'outline') else ''}", 1, "intersection")
 
     def gap(self, points):
         """The smallest height of the body above the pad's top; below 0 means it sinks into the pad."""
@@ -4484,7 +4741,7 @@ def light_up(muscles):
     for mesh in (body, bpy.data.objects["skin"]):
         count = len(mesh.data.vertices)
         glow = np.zeros(count)
-        for level, groups in ((1.0, muscles.get("primary", [])), (0.4, muscles.get("secondary", []))):
+        for level, groups in ((1.0, muscles.get("primary", [])), (0.6, muscles.get("secondary", []))):
             for group in groups:
                 attribute = mesh.data.attributes.get(f"muscle:{group}")
                 if attribute is None:
@@ -5234,13 +5491,13 @@ def bake(spec, keys):
             radius = item.get("plate_radius", Barbell.PLATE)
             if not .03 < radius <= .225:
                 raise ValueError("Plate radius must clear the sleeve and fit a standard barbell")
-            barbell = Barbell(radius) if kind == "barbell" else BentBar(kind, radius)
+            barbell = Barbell(radius, item.get("plates")) if kind == "barbell" else BentBar(kind, radius)
     db_spec = next((e for e in spec.get("equipment", []) if e["type"] == "dumbbells"), None)
     dumbbells = Dumbbells([db_spec["side"]] if "side" in db_spec else SIDES) if db_spec else None
     bell_spec = next((e for e in spec.get("equipment", []) if e["type"] == "kettlebells"), None)
     if bell_spec:
         dumbbells = Kettlebells([bell_spec["side"]] if "side" in bell_spec else SIDES, bell_spec.get("shared", False))
-    bench = next((Bench(e["at"], e.get("length", 1.2), e.get("angle"), e.get("support", "back"), e.get("width", .30), e.get("straddle_frame", False)) for e in spec.get("equipment", []) if e["type"] == "bench"), None)
+    bench = next((Bench(e["at"], e.get("length", 1.2), e.get("angle"), e.get("support", "back"), e.get("width", .30), e.get("straddle_frame", False), e.get("model")) for e in spec.get("equipment", []) if e["type"] == "bench"), None)
     preacher = next((PreacherPad(e["arm_pad"]) for e in spec.get("equipment", []) if "arm_pad" in e), None)
     if preacher:
         bench.surfaces.extend(preacher.surfaces)
@@ -5256,7 +5513,7 @@ def bake(spec, keys):
     push_sled = next((PushSled(e) for e in spec.get("equipment", []) if e["type"] == "push-sled"), None)
     ab_wheel = next((AbWheel(e) for e in spec.get("equipment", []) if e["type"] == "ab-wheel"), None)
     tension_stations = {"cable": CableStation, "resistance-band": BandStation, "hand-band": HandBand, "ankle-cable": AnkleCable}
-    cables = next((tension_stations[e["type"]](e) for e in spec.get("equipment", [])
+    cables = next(((PulldownMachine if e.get("model") == "lat-pulldown" else tension_stations[e["type"]])(e) for e in spec.get("equipment", [])
                    if e["type"] in tension_stations), None)
     belt_squat = next((BeltSquatStation(e) for e in spec.get("equipment", []) if e["type"] == "belt-squat"), None)
     rotary = next((RotaryTorsoStation(e) for e in spec.get("equipment", []) if e["type"] == "rotary-torso"), None)
@@ -5350,7 +5607,8 @@ def bake(spec, keys):
     previous, first = {}, {}
     samples, closest = [], {"bar": math.inf, "bench": math.inf, "dumbbells": math.inf}
     if bench:
-        samples.append(np.array([obj.matrix_world @ Vector(corner) for obj in scene.objects
+        samples.append(bench.outline if hasattr(bench, "outline") else
+                       np.array([obj.matrix_world @ Vector(corner) for obj in scene.objects
                                  if obj.name.startswith("bench ") for corner in obj.bound_box]))
     ground_gait = spec.get("ground_gait")
     gait_contacts = {}
@@ -6056,6 +6314,24 @@ def bake(spec, keys):
     return problems, np.vstack(samples), closest
 
 
+def use_gpu():
+    """Cycles on the graphics card when there is one. Without it the same picture takes minutes a frame, not seconds."""
+    preferences = bpy.context.preferences.addons["cycles"].preferences
+    for kind in ("OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"):
+        try:
+            preferences.compute_device_type = kind
+        except TypeError:
+            continue
+        preferences.get_devices()
+        chosen = [device for device in preferences.devices if device.type == kind]
+        if chosen:
+            for device in preferences.devices:
+                device.use = device.type == kind
+            scene.cycles.device = "GPU"
+            return
+    print("No graphics card found; rendering on the processor")
+
+
 def main():
     spec_path, out, muscles, view, angle, focus, sheet = parse_args()
     focus_distance = float(sys.argv[sys.argv.index("--focus-distance")+1]) if "--focus-distance" in sys.argv else .45
@@ -6079,7 +6355,8 @@ def main():
     frame_camera(spec, view, angle, samples)
     bpy.data.objects["skin"].hide_set(False)
     detail(True)
-    scene.eevee.taa_render_samples = 24
+    use_gpu()
+    scene.cycles.samples = 48
     if focus:
         # Bone positions are already baked. Key only the camera translation so a
         # close-up keeps its viewing direction throughout a sheet or motion review.
@@ -6095,7 +6372,6 @@ def main():
     palette = "--palette" in sys.argv
     if sheet or palette:
         scene.render.resolution_percentage = 100 if focus or palette else 50
-        scene.eevee.taa_render_samples = 48 if focus or palette else 24
         frames = spec.get("frames", 96)
         silver = body.data.materials[0]
         pigments = list(silver["pigments"]) if palette else [None] * 4
@@ -6110,6 +6386,7 @@ def main():
     else:
         scene.render.filepath = f"{out}/frame-"
         scene.render.image_settings.file_format = "PNG"
+        scene.render.image_settings.compression = 15
         bpy.ops.render.render(animation=True)
 
 
