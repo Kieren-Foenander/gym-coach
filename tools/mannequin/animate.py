@@ -1291,10 +1291,11 @@ class PulldownMachine:
     LINE = .0032
 
     def __init__(self, config):
-        options = {"gripRadius": Barbell.SHAFT / models.SCALE, "selectedPlate": config.get("plate", 9),
+        scale = config.get("scale", models.SCALE)
+        options = {"gripRadius": Barbell.SHAFT / scale, "barDrop": config.get("bar_drop", 25), "selectedPlate": config.get("plate", 9),
                    "thighPad": config.get("thigh_pad", 2), "seatHeight": config.get("seat_height", 0)}
         finish = model_finish()
-        self.model = models.Model("lat-pulldown", options, finish)
+        self.model = models.Model("lat-pulldown", options, finish, scale)
         self.data, scale = self.model.data, self.model.scale
         self.scale = scale
         self.restraints, self.lines, self.pull = [], [], []

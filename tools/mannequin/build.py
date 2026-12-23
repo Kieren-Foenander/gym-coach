@@ -34,12 +34,12 @@ import anatomy  # noqa: E402
 SHAPE = {"gender": 1.0, "age": 0.5, "muscle": 1.0, "weight": 0.6, "proportions": 1.0}
 # Bulk on top of the shape above, from MakeHuman's own detail sliders. {} is each side.
 BULK = {
-    "torso-muscle-pectoral-incr": 1.2, "torso-muscle-dorsi-incr": 0.8, "torso-vshape-incr": 0.6, "measure-waist-circ-decr": 0.25,
-    "{}-upperarm-muscle-incr": 0.8, "{}-upperarm-shoulder-muscle-incr": 0.8, "{}-lowerarm-muscle-incr": 0.5,
+    "torso-muscle-pectoral-incr": 1.2, "torso-muscle-dorsi-incr": 0.8, "torso-vshape-incr": 0.6, "measure-waist-circ-decr": 0.25, "measure-neck-circ-decr": 0.5,
+    "{}-upperarm-muscle-incr": 0.5, "{}-upperarm-shoulder-muscle-incr": 0.7, "{}-lowerarm-muscle-incr": 0.5,
     "{}-upperleg-muscle-incr": 0.6, "{}-lowerleg-muscle-incr": 0.5,
 }
 HIP_HEIGHT = 0.87  # the hip joints' height the exercise specs are written for
-GREY = (0.262, 0.290, 0.296)
+GREY = (0.285, 0.315, 0.322)
 # Linear RGB of a worked muscle.
 PIGMENTS = {
     "Ember": (0.66, 0.070, 0.050),
@@ -277,6 +277,11 @@ def plain_head(human, joints):
                                         .5 * min(1, 2 * amount)) for vertex, amount in changed.items()}
         for vertex, point in eased.items():
             vertex.co = point
+    # A long, narrow head.
+    for vertex in mesh.verts:
+        amount = ease(centre.z - .135, centre.z - .06, vertex.co.z)
+        vertex.co.x *= 1 - .10 * amount
+        vertex.co.y = centre.y + (vertex.co.y - centre.y) * (1 - .04 * amount)
     bmesh.ops.recalc_face_normals(mesh, faces=mesh.faces[:])
     mesh.to_mesh(human.data)
     mesh.free()
@@ -938,7 +943,18 @@ def figure_material(muscles):
     darken.operation = "SCALE"
     links.new(mix.outputs["Result"], darken.inputs[0])
     links.new(shade, darken.inputs["Scale"])
-    links.new(darken.outputs["Vector"], shader.inputs["Base Color"])
+    # A faint mottling, so that broad bellies do not look like plastic.
+    mottle = nodes.new("ShaderNodeTexNoise")
+    mottle.inputs["Scale"].default_value, mottle.inputs["Detail"].default_value = 90, 4
+    links.new(nodes.new("ShaderNodeUVMap").outputs[0], mottle.inputs["Vector"])
+    uneven = nodes.new("ShaderNodeVectorMath")
+    uneven.operation = "SCALE"
+    links.new(darken.outputs["Vector"], uneven.inputs[0])
+    links.new(maths("ADD", 0.93, maths("MULTIPLY", mottle.outputs[0], 0.14)), uneven.inputs["Scale"])
+    links.new(uneven.outputs["Vector"], shader.inputs["Base Color"])
+    shader.inputs["Subsurface Weight"].default_value = 0.25
+    shader.inputs["Subsurface Radius"].default_value = (1, .8, .75)
+    shader.inputs["Subsurface Scale"].default_value = 0.008
     links.new(pigment.outputs[0], shader.inputs["Emission Color"])
     links.new(maths("MULTIPLY", maths("MULTIPLY", glow, shade), 0.16), shader.inputs["Emission Strength"])
     return material

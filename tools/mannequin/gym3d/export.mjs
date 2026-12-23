@@ -86,6 +86,8 @@ const PIECES = {
         asset.DIM.bar.r = options.gripRadius - 0.0025
       }
 
+      if (options.barDrop) asset.DIM.bar.drop = options.barDrop
+
       return asset.build({ ...options, pull: 0 })
     },
     // The numbered labels are too small to read and only add triangles.

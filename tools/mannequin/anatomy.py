@@ -12,6 +12,7 @@ The body keeps its own surface, skeleton and skin weights, so it bends exactly a
 """
 
 import collections
+import concurrent.futures
 import math
 import os
 
@@ -519,7 +520,7 @@ def cached(body, rig, folder, store):
         height, sunken = maps(result)
         masks = {f"muscle:{name}": mask.astype(np.float32) for name, mask in outlines(result).items()}
         depth = bridge(result["vertex_height"], lambda values, step: spread(values, result["links"], (160, 40, 8)[step]))
-        relief = spread(SHAPE * limit(depth), result["links"], 12) + BELLY * (result["vertex_swell"] - .5)
+        relief = spread(SHAPE * limit(depth), result["links"], 12) + BELLY * (result["vertex_swell"] - .4)
         relief = (relief * result["keep"]).astype(np.float32)
         os.makedirs(store, exist_ok=True)
         partial = f"{path}.{os.getpid()}.npz"
@@ -600,7 +601,7 @@ def carve(body, rig, folder):
     put(surface.data, "outward", normal)
     whole, joined = parts(names)
     shape = settle(np.where(under >= 0, whole[under], -1), links, len(joined))
-    swell = bellies(shape, links)
+    swell = bellies(shape, links, joined)
     put(surface.data, "level", np.stack([level, keep, swell], 1))
     hit = bake(surface, source, "place", attribute_colour("place"), "hit", lookout)
     whose = bake(surface, source, "owner", attribute_colour("owner", False), "whose", lookout)
@@ -658,10 +659,12 @@ JOINED = (
     ("{} adductor longus", "{} adductor brevis", "{} pectineus"),
     ("{} semitendinosus", "{} semimembranosus"),
     ("{} tibia", "{} fibula"),
+    ("{} external oblique", "{} serratus anterior"),
+    ("{} vastus lateralis", "{} iliotibial tract"),
     ("manubrium", "body of sternum", "linea alba"),
 )
 # Bones that never show as themselves on a muscular man: what surrounds them closes over.
-HIDDEN = ("{} humerus", "{} radius", "{} femur", "{} hip bone", "{} scapula", "sacrum", "{} popliteus", "{} plantaris")
+HIDDEN = ("{} humerus", "{} radius", "{} femur", "{} hip bone", "{} scapula", "sacrum", "{} popliteus", "{} plantaris", "{} patella")
 
 # Where a fan's fibres run together, on the left, in the atlas's metres.
 POLES = {
@@ -727,17 +730,21 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
         ruler, pad = np.full(owned.shape, -1), radius * 4
         order = np.argsort(owned, axis=None, kind="stable")
         ranks = owned.ravel()[order]
-        for index in np.unique(ranks[ranks >= 0]):
+
+        def share_of(index):
             cells = order[np.searchsorted(ranks, index):np.searchsorted(ranks, index, "right")]
             y, x = np.divmod(cells, owned.shape[1])
             box = (slice(max(0, y.min() - pad), y.max() + pad), slice(max(0, x.min() - pad), x.max() + pad))
             known = blur((owned[box] >= 0).astype(np.float32), radius)
-            share = blur((owned[box] == index).astype(np.float32), radius) / np.maximum(known, 1e-3)
-            a, b = first[box], second[box]
-            won = share > a
-            second[box] = np.where(won, a, np.maximum(b, share))
-            first[box] = np.where(won, share, a)
-            ruler[box] = np.where(won, index, ruler[box])
+            return index, box, blur((owned[box] == index).astype(np.float32), radius) / np.maximum(known, 1e-3)
+
+        with concurrent.futures.ThreadPoolExecutor(6) as pool:
+            for index, box, share in pool.map(share_of, np.unique(ranks[ranks >= 0])):
+                a, b = first[box], second[box]
+                won = share > a
+                second[box] = np.where(won, a, np.maximum(b, share))
+                first[box] = np.where(won, share, a)
+                ruler[box] = np.where(won, index, ruler[box])
         clear = np.where(first > 0, (first - second) / np.maximum(first + second, 1e-3), 1)
         return ruler, clear
 
@@ -748,7 +755,7 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
     _, wide = borders(np.where(inside, tidy, -1), 10)
     # The lines come and go a little, as if drawn by hand.
     x, y, z = np.moveaxis(hit[..., :3], -1, 0)
-    pressure = .72 + .28 * np.sin(x * 61 + 1.7 * np.sin(z * 37)) * np.sin(z * 47 + 1.3 * np.sin(y * 53))
+    pressure = .58 + .42 * np.sin(x * 61 + 1.7 * np.sin(z * 37)) * np.sin(z * 47 + 1.3 * np.sin(y * 53))
     line = (1 - np.clip(sharp / .85, 0, 1)) ** 1.5 * np.where(hit[..., 3] > 0, pressure, .8)
     crease = (1 - np.clip(wide, 0, 1)) ** 1.6
 
@@ -812,15 +819,21 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
     return line.astype(np.float32), crease.astype(np.float32), blur(fibre, 1)
 
 
-def bellies(shape, links):
+# How much rounder some muscles stand than the rest.
+FULLER = {"pectoralis": 2.1, "latissimus": 1.25, "deltoid": 1.15, "gluteus maximus": 1.2, "trapezius": .8, "abdominis": .9, "oblique": .5,
+          "extensor": .7, "flexor": .7, "sternocleidomastoid": .7}
+
+
+def bellies(shape, links, joined):
     """How far each point stands on its muscle's belly: about 0 where muscles meet, 1 in the middle of a broad one."""
-    near, far = np.zeros(len(shape)), np.zeros(len(shape))
+    near, far, gain = np.zeros(len(shape)), np.zeros(len(shape)), np.ones(len(shape))
     for index in np.unique(shape[shape >= 0]):
         own = (shape == index).astype(float)
         close = spread(own, links, 24)
         near = np.where(own > 0, close, near)
         far = np.where(own > 0, spread(close, links, 170), far)
-    return spread(.5 * smoothstep(.4, 1, near) + .5 * smoothstep(.15, 1, far), links, 4)
+        gain = np.where(own > 0, next((more for part, more in FULLER.items() if part in joined[index]), 1), gain)
+    return spread(gain * (.5 * smoothstep(.4, 1, near) + .5 * smoothstep(.15, 1, far)), links, 4)
 
 
 BELLY, CREASE, LINE, FIBRE, SHAPE = .0055, .0016, .0011, .00045, .55  # metres; SHAPE is how much of the atlas's own depth is used
@@ -850,7 +863,7 @@ def maps(result):
     """The height map, and how dark each spot is for lying in a groove. Both reach past the seams."""
     inside = result["inside"].astype(np.float32)
     depth = bridge(np.where(result["inside"], result["height"], np.nan), lambda values, step: blur(values, (40, 14, 5)[step]))
-    base = SHAPE * limit(depth) + BELLY * (result["swell"] - .5)
+    base = SHAPE * limit(depth) + BELLY * (result["swell"] - .4)
     # Carry the edges outwards so that filtering across a seam never picks up the empty background.
     filled = base * inside
     for radius in (24, 8, 3, 1):
@@ -858,7 +871,7 @@ def maps(result):
         filled = np.where(inside > 0, base, np.where(weight > 1e-3, blur(base * inside, radius) / np.maximum(weight, 1e-3), filled))
     fade = np.where(inside > 0, result["fade"], blur(result["fade"] * inside, 3) / np.maximum(blur(inside, 3), 1e-3))
     height = blur(filled.astype(np.float32), 7) - CREASE * result["crease"] - LINE * result["line"] - FIBRE * result["fibre"]
-    dark = np.clip(.75 * result["line"] + .30 * result["crease"] + .38 * result["fibre"], 0, 1)
+    dark = np.clip(.50 * result["line"] + .28 * result["crease"] + .24 * result["fibre"], 0, 1)
     return (height * fade).astype(np.float32), (dark * fade).astype(np.float32)
 
 
@@ -883,7 +896,7 @@ def mainland(values, links, share=.12):
 
 def outlines(result):
     """Each muscle group as a value from 0 to 1 at every point: full on the belly, soft at the edge."""
-    names, under, links, belly = result["names"], result["under"], result["links"], result["vertex_swell"]
+    names, under, links = result["names"], result["under"], result["links"]
     groups = {}
     for index, (_, group) in enumerate(names):
         for name in (group or "").split(","):
@@ -895,5 +908,6 @@ def outlines(result):
         # Close pinholes and drop strays, then soften the edge without spilling far onto the next muscle.
         inside = mainland(smoothstep(.35, .65, spread(inside, links, 10)), links)
         # Brightest on the belly, and running out softly towards the edge.
-        masks[name] = smoothstep(.25, .85, spread(inside, links, 14)) * (.45 + .55 * smoothstep(.1, .9, belly))
+        near, deep = spread(inside, links, 45), spread(inside, links, 220)
+        masks[name] = smoothstep(.06, .92, near) * (.55 + .45 * smoothstep(.25, .85, deep / max(deep.max(), 1e-6)))
     return masks
