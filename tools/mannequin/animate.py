@@ -479,7 +479,7 @@ def material(name, colour, metallic, roughness):
     made.use_nodes = True
     shader = made.node_tree.nodes["Principled BSDF"]
     tone = 0.80 + 0.35 * min(1.0, sum(colour) / 3 / 0.30)
-    shader.inputs["Base Color"].default_value = (0.265 * tone, 0.283 * tone, 0.292 * tone, 1)
+    shader.inputs["Base Color"].default_value = (0.262 * tone, 0.290 * tone, 0.296 * tone, 1)
     shader.inputs["Metallic"].default_value = 0.0
     shader.inputs["Roughness"].default_value = 0.58
     shader.inputs["Specular IOR Level"].default_value = 0.35

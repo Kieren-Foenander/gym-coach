@@ -1,7 +1,7 @@
 {
   "equipment": [{ "type": "barbell", "plates": [20, 10] }, { "type": "bench", "model": "olympic-flat-bench", "at": [0, 0.18, 0.40] }],
   "stance": { "width": 0.52, "y": -0.36, "toe_out": 16 },
-  "camera": { "angle": 36, "elevation": 30, "margin": 1.03 },
+  "camera": { "angle": 42, "elevation": 28, "margin": 1.03 },
   "glow": { "Triceps": 0.8 },
   "touching": ["bar", "bench"],
   "keys": [

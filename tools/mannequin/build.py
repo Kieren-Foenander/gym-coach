@@ -32,8 +32,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import anatomy  # noqa: E402
 
 SHAPE = {"gender": 1.0, "age": 0.5, "muscle": 1.0, "weight": 0.6, "proportions": 1.0}
+# Bulk on top of the shape above, from MakeHuman's own detail sliders. {} is each side.
+BULK = {
+    "torso-muscle-pectoral-incr": 0.9, "torso-muscle-dorsi-incr": 0.8, "torso-vshape-incr": 0.6, "measure-waist-circ-decr": 0.25,
+    "{}-upperarm-muscle-incr": 0.8, "{}-upperarm-shoulder-muscle-incr": 0.8, "{}-lowerarm-muscle-incr": 0.5,
+    "{}-upperleg-muscle-incr": 0.6, "{}-lowerleg-muscle-incr": 0.5, "buttocks-volume-incr": 0.2,
+}
 HIP_HEIGHT = 0.87  # the hip joints' height the exercise specs are written for
-GREY = (0.275, 0.318, 0.325)
+GREY = (0.262, 0.290, 0.296)
 # Linear RGB of a worked muscle.
 PIGMENTS = {
     "Ember": (0.66, 0.070, 0.050),
@@ -64,6 +70,9 @@ def make_human(scale):
     shape = TargetService.get_default_macro_info_dict()
     shape.update(SHAPE)
     human = HumanService.create_human(macro_detail_dict=shape, scale=scale)
+    for name, amount in BULK.items():
+        for side in ("l", "r") if "{}" in name else ("",):
+            TargetService.load_target(human, TargetService.target_full_path(name.format(side)), weight=amount)
     TargetService.bake_targets(human)
     skeleton = HumanService.add_builtin_rig(human, "default")
     return human, skeleton

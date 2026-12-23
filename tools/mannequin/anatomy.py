@@ -63,9 +63,9 @@ MUSCLES = {
     "ascending part of {} trapezius": "Traps,Upper back",
     "{} rhomboid major": "Upper back",
     "{} rhomboid minor": "Upper back",
-    "{} infraspinatus muscle": "Upper back",
-    "{} supraspinatus": "Upper back",
-    "{} teres minor": "Upper back",
+    "{} infraspinatus muscle": "",
+    "{} supraspinatus": "",
+    "{} teres minor": "",
     "{} teres major": "Lats",
     "{} latissimus dorsi": "Lats",  # not in the atlas: see fibre_sheets
     "{} rectus abdominis": "Abs",  # not in the atlas: see fibre_sheets
@@ -518,9 +518,9 @@ def cached(body, rig, folder, store):
         result = carve(body, rig, folder)
         height, sunken = maps(result)
         masks = {f"muscle:{name}": mask.astype(np.float32) for name, mask in outlines(result).items()}
-        relief = bridge(result["vertex_height"], lambda values, step: spread(values, result["links"], (160, 40, 8)[step]))
-        relief = spread(limit(relief), result["links"], 4)  # the points are too few for a crisp edge; the map has those
-        relief = ((relief + result["vertex_swell"]) * result["keep"]).astype(np.float32)
+        depth = bridge(result["vertex_height"], lambda values, step: spread(values, result["links"], (160, 40, 8)[step]))
+        relief = spread(SHAPE * limit(depth), result["links"], 12) + BELLY * (result["vertex_swell"] - .5)
+        relief = (relief * result["keep"]).astype(np.float32)
         os.makedirs(store, exist_ok=True)
         partial = f"{path}.{os.getpid()}.npz"
         np.savez_compressed(partial, relief=relief, height=np.round((height / .012 + .5) * 65535).astype(np.uint16),
@@ -595,11 +595,15 @@ def carve(body, rig, folder):
     source = bpy.data.objects.new("atlas", muscles)
     scene.collection.objects.link(source)
     put(muscles, "place", points)
+    put(muscles, "owner", owner.astype(np.float32), "FACE")
     put(surface.data, "place", at)
     put(surface.data, "outward", normal)
-    swell = bellies(under, links, count)
+    whole, joined = parts(names)
+    shape = settle(np.where(under >= 0, whole[under], -1), links, len(joined))
+    swell = bellies(shape, links)
     put(surface.data, "level", np.stack([level, keep, swell], 1))
     hit = bake(surface, source, "place", attribute_colour("place"), "hit", lookout)
+    whose = bake(surface, source, "owner", attribute_colour("owner", False), "whose", lookout)
     seen = bake(surface, None, "own place", attribute_colour("place"), "own")
     outward = bake(surface, None, "own normal", attribute_colour("outward"), "outward")
     flat = bake(surface, None, "level", attribute_colour("level"), "level")
@@ -610,8 +614,11 @@ def carve(body, rig, folder):
     height = np.where(found, flat[..., 0] - deep, np.nan)
     for unused in (surface, rest, source, lookout):
         bpy.data.objects.remove(unused)
+    owned = np.where(found, whole[np.clip(np.round(whose[..., 0]).astype(int), 0, len(names) - 1)], -1)
+    owned = split(owned, hit, joined)
+    line, crease, fibre = grooves(owned, hit, inside_uv, joined, names, whole, points, faces, owner)
     return {
-        "names": names, "under": under, "links": links, "keep": keep,
+        "names": names, "under": under, "links": links, "keep": keep, "shape": shape, "line": line, "crease": crease, "fibre": fibre,
         "height": height.astype(np.float32), "inside": inside_uv, "fade": flat[..., 1],
         "swell": flat[..., 2], "vertex_swell": swell,
         "vertex_height": np.where(known, level - depth, np.nan),
@@ -630,36 +637,193 @@ def blur(values, radius):
     return values
 
 
-def soften(height, fibres=.9):
-    """Turns hairline cracks and hard steps into rounded valleys, and keeps the fibres as a faint grain."""
-    lifted = height
-    for radius in (6, 3):  # close what is narrower than about 7 mm: raise it to the surface, then settle back
-        lifted = extreme(extreme(lifted, radius, np.maximum), radius, np.minimum)
-    lifted = height + (lifted - height) * .85
-    smooth = blur(lifted, 3)
-    return smooth + np.clip(lifted - smooth, -.0007, .0007) * fibres
+# ---------------------------------------------------------------- the sculpture
 
 
-def extreme(values, radius, choose):
-    """The highest (np.maximum) or lowest (np.minimum) value within `radius` pixels, along each axis in turn."""
-    for axis in (0, 1):
-        best = values
-        for step in range(1, radius + 1):
-            best = choose(best, choose(np.roll(values, step, axis), np.roll(values, -step, axis)))
-        values = best
-    return values
+# Neighbours that read as one muscle on a living body: no groove is cut between them.
+JOINED = (
+    ("sternocostal part of {} pectoralis major", "abdominal part of {} pectoralis major"),
+    ("descending part of {} trapezius", "transverse part of {} trapezius", "ascending part of {} trapezius"),
+    ("{} rhomboid major", "{} rhomboid minor"),
+    ("{} scalenus medius", "{} scalenus anterior", "{} omohyoid", "{} sternohyoid", "{} levator scapulae", "{} splenius capitis"),
+    ("humeral head of {} flexor carpi ulnaris", "ulnar head of {} flexor carpi ulnaris"),
+    ("humeral head of {} pronator teres", "ulnar head of {} pronator teres"),
+    ("{} flexor digitorum superficialis", "{} flexor digitorum profundus", "{} flexor pollicis longus"),
+    ("{} extensor digitorum", "{} extensor digiti minimi"),
+    ("{} abductor pollicis longus", "{} extensor pollicis brevis", "{} extensor pollicis longus"),
+    ("{} extensor carpi radialis longus", "{} extensor carpi radialis brevis"),
+    ("{} vastus intermedius", "{} rectus femoris"),
+    ("{} fibularis longus", "{} fibularis brevis", "{} extensor digitorum longus", "{} extensor hallucis longus"),
+    ("{} iliocostalis lumborum", "{} longissimus thoracis", "{} serratus posterior inferior"),
+    ("{} adductor longus", "{} adductor brevis", "{} pectineus"),
+    ("{} semitendinosus", "{} semimembranosus"),
+    ("{} tibia", "{} fibula"),
+    ("manubrium", "body of sternum", "linea alba"),
+)
+# Bones that never show as themselves on a muscular man: what surrounds them closes over.
+HIDDEN = ("{} humerus", "{} radius", "{} femur", "{} hip bone", "{} scapula", "sacrum", "{} popliteus", "{} plantaris")
+
+# Where a fan's fibres run together, on the left, in the atlas's metres.
+POLES = {
+    "clavicular part of {} pectoralis major": (.190, -.035, 1.215), "sternocostal part of {} pectoralis major": (.195, -.030, 1.215),
+    "{} latissimus dorsi": (.170, -.005, 1.235), "descending part of {} trapezius": (.200, .020, 1.330),
+    "{} gluteus maximus": (.190, .030, .790), "{} gluteus medius": (.150, .010, .830),
+    "acromial part of {} deltoid": (.215, .010, 1.120), "clavicular part of {} deltoid": (.205, .000, 1.110),
+    "spinal part of {} deltoid": (.205, .015, 1.110),
+}
+# Fibres that do not run along their muscle's length.
+RUNS = {"{} external oblique": (-.55, -.45, -.75), "{} serratus anterior": (.25, -.90, -.35), "{} rectus abdominis": (0, 0, 1)}
 
 
-def bellies(under, links, count):
-    """A gentle swell for every muscle: highest along its middle, lowest where it meets the next one."""
-    swell = np.zeros(count)
-    for index in np.unique(under[under >= 0]):
-        own = (under == index).astype(float)
-        swell = np.where(own > 0, spread(own, links, 40), swell)
-    return BELLY * (smoothstep(.35, 1, spread(swell, links, 4)) - .6)
+def parts(names):
+    """Numbers the shapes that get a groove round them. Returns each atlas shape's number (-1: hidden), and their names."""
+    at = {name: index for index, (name, _) in enumerate(names)}
+    whole = np.arange(len(names))
+    for group in JOINED:
+        for side in ("left", "right"):
+            members = [at[name.format(side)] for name in group if name.format(side) in at]
+            whole[members] = members[0] if members else 0
+    for name in HIDDEN:
+        for side in ("left", "right"):
+            if name.format(side) in at:
+                whole[at[name.format(side)]] = -1
+    return whole, [name for name, _ in names]
 
 
-BELLY = .0026
+def settle(owner, links, count):
+    """Cleans the shapes on the skin's points: gaps go to their neighbours and slivers disappear."""
+    best, result = np.zeros(len(owner)), np.full(len(owner), -1)
+    for index in range(count):
+        if (owner == index).any():
+            share = spread((owner == index).astype(float), links, 6)
+            result, best = np.where(share > best, index, result), np.maximum(best, share)
+    for _ in range(80):  # points no muscle was found under
+        if (result >= 0).all():
+            break
+        here, there = links
+        empty = (result[here] < 0) & (result[there] >= 0)
+        result[here[empty]] = result[there[empty]]
+    return result
+
+
+def split(owned, hit, joined):
+    """Cuts the rectus into its packs, and the serratus into the fingers that show between the ribs."""
+    result, extra = owned.copy(), len(joined)
+    for side in ("left", "right"):
+        for name, value, cuts in (
+            ("rectus abdominis", hit[..., 2] - .10 * np.abs(hit[..., 0]), np.array([.960, 1.022, 1.086])),
+            ("serratus anterior", hit[..., 2] + .55 * hit[..., 1], np.arange(.90, 1.30, .026)),
+        ):
+            index = joined.index(f"{side} {name}")
+            mine = owned == index
+            result[mine] = extra + np.searchsorted(cuts, value[mine])
+            joined += [f"{side} {name}"] * (len(cuts) + 1)
+            extra = len(joined)
+    return result
+
+
+def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
+    """The clean line between muscles, the wider crease it lies in, and the fibres, each from 0 (skin) to 1 (deepest)."""
+    def borders(owned, radius):
+        """Which shape rules each pixel, and how clearly: 0 where two shapes meet, 1 well inside one."""
+        first, second = np.zeros(owned.shape, np.float32), np.zeros(owned.shape, np.float32)
+        ruler, pad = np.full(owned.shape, -1), radius * 4
+        order = np.argsort(owned, axis=None, kind="stable")
+        ranks = owned.ravel()[order]
+        for index in np.unique(ranks[ranks >= 0]):
+            cells = order[np.searchsorted(ranks, index):np.searchsorted(ranks, index, "right")]
+            y, x = np.divmod(cells, owned.shape[1])
+            box = (slice(max(0, y.min() - pad), y.max() + pad), slice(max(0, x.min() - pad), x.max() + pad))
+            known = blur((owned[box] >= 0).astype(np.float32), radius)
+            share = blur((owned[box] == index).astype(np.float32), radius) / np.maximum(known, 1e-3)
+            a, b = first[box], second[box]
+            won = share > a
+            second[box] = np.where(won, a, np.maximum(b, share))
+            first[box] = np.where(won, share, a)
+            ruler[box] = np.where(won, index, ruler[box])
+        clear = np.where(first > 0, (first - second) / np.maximum(first + second, 1e-3), 1)
+        return ruler, clear
+
+    owned = np.where(inside, owned, -1)
+    tidy, _ = borders(owned, 7)
+    tidy = np.where(inside, tidy, -1)
+    tidy, sharp = borders(tidy, 3)
+    _, wide = borders(np.where(inside, tidy, -1), 10)
+    line = (1 - np.clip(sharp / .85, 0, 1)) ** 1.5
+    crease = (1 - np.clip(wide, 0, 1)) ** 1.6
+
+    fibre = np.zeros(owned.shape, np.float32)
+    random = np.random.default_rng(11)
+    order = np.argsort(tidy, axis=None, kind="stable")
+    ranks = tidy.ravel()[order]
+    found = hit[..., 3].ravel() > 0
+    place = hit[..., :3].reshape(-1, 3)
+    for index in np.unique(ranks[ranks >= 0]):
+        cells = order[np.searchsorted(ranks, index):np.searchsorted(ranks, index, "right")]
+        cells = cells[found[cells]]
+        name = joined[index]
+        plain = name.replace("left", "{}").replace("right", "{}")
+        if len(cells) < 400 or index < len(names) and names[index][1] is None:
+            continue
+        flip = -1 if name.startswith("right") or " right " in name else 1
+        here = place[cells] * (flip, 1, 1)
+        if plain in POLES:
+            pole = np.array(POLES[plain])
+            offset = here - pole
+            middle = offset.mean(axis=0)
+            axis = middle / np.linalg.norm(middle)
+            _, _, turn = np.linalg.svd(offset[::max(1, len(offset) // 3000)], full_matrices=False)
+            across = np.cross(turn[2], axis)
+            across /= np.linalg.norm(across)
+            angle = np.arctan2(offset @ across, offset @ axis)
+            over, along = angle * np.linalg.norm(middle), np.linalg.norm(offset, axis=1)
+        else:
+            source = joined.index(name)
+            shape = np.unique(faces[np.isin(owner, np.flatnonzero(whole == whole[source])) if whole[source] >= 0 else owner == source])
+            shape = points[shape] * (flip, 1, 1)
+            shape = shape[::max(1, len(shape) // 4000)]
+            centre = shape.mean(axis=0)
+            _, _, turn = np.linalg.svd(shape - centre, full_matrices=False)
+            axis = turn[0]
+            if plain in RUNS:
+                axis = np.array(RUNS[plain]) / np.linalg.norm(RUNS[plain])
+            broad = turn[1] - axis * (turn[1] @ axis)
+            if np.linalg.norm(broad) < .3:
+                broad = turn[0] - axis * (turn[0] @ axis)
+            broad /= np.linalg.norm(broad)
+            along, over = (here - centre) @ axis, (here - centre) @ broad
+            if plain not in RUNS:  # fibres close up towards both ends, as the muscle does
+                t, u = (shape - centre) @ axis, (shape - centre) @ broad
+                stops = np.linspace(t.min(), t.max(), 17)
+                bands = [u[np.abs(t - s) < (stops[1] - stops[0])] for s in stops]
+                low, high = (np.convolve(np.pad([np.percentile(b, q) if len(b) else 0 for b in bands], 1, "edge"), [.25, .5, .25], "valid") for q in (4, 96))
+                width = np.maximum(np.interp(along, stops, high - low), .008)
+                over = (over - np.interp(along, stops, (low + high) / 2)) / width * (high - low).max()
+        total = np.zeros(len(cells), np.float32)
+        for gap, thick, depth in ((.0085, .0011, 1.0), (.0042, .0007, .55)):
+            spots = np.cumsum(random.uniform(.6, 1.4, int(np.ptp(over) / gap) + 4) * gap) + over.min() - gap
+            near = np.clip(np.searchsorted(spots, over), 1, len(spots) - 1)
+            near = np.where(over - spots[near - 1] < spots[near] - over, near - 1, near)
+            # Every line comes and goes along the muscle.
+            wave = np.sin(along / random.uniform(.035, .09, len(spots))[near] + random.uniform(0, 6.3, len(spots))[near])
+            weight = random.uniform(.45, 1, len(spots))[near] * smoothstep(-.7, .5, wave)
+            total = np.maximum(total, depth * weight * np.exp(-((over - spots[near]) / thick) ** 2))
+        fibre.ravel()[cells] = total
+    return line.astype(np.float32), crease.astype(np.float32), blur(fibre, 1)
+
+
+def bellies(shape, links):
+    """How far each point stands on its muscle's belly: about 0 where muscles meet, 1 in the middle of a broad one."""
+    near, far = np.zeros(len(shape)), np.zeros(len(shape))
+    for index in np.unique(shape[shape >= 0]):
+        own = (shape == index).astype(float)
+        close = spread(own, links, 24)
+        near = np.where(own > 0, close, near)
+        far = np.where(own > 0, spread(close, links, 170), far)
+    return spread(.5 * smoothstep(.4, 1, near) + .5 * smoothstep(.15, 1, far), links, 4)
+
+
+BELLY, CREASE, LINE, FIBRE, SHAPE = .0055, .0016, .0011, .00045, .55  # metres; SHAPE is how much of the atlas's own depth is used
 
 
 def limit(height):
@@ -683,20 +847,19 @@ def bridge(height, average):
 
 
 def maps(result):
-    """The height map, and how sunken each spot is, for the dark lines between muscles. Both reach past the seams."""
+    """The height map, and how dark each spot is for lying in a groove. Both reach past the seams."""
     inside = result["inside"].astype(np.float32)
-    result["height"] = bridge(np.where(result["inside"], result["height"], np.nan), lambda values, step: blur(values, (40, 14, 5)[step]))
-    height = np.where(result["inside"], (limit(result["height"]) + result["swell"]) * result["fade"], 0).astype(np.float32)
+    depth = bridge(np.where(result["inside"], result["height"], np.nan), lambda values, step: blur(values, (40, 14, 5)[step]))
+    base = SHAPE * limit(depth) + BELLY * (result["swell"] - .5)
     # Carry the edges outwards so that filtering across a seam never picks up the empty background.
-    filled = height * inside
+    filled = base * inside
     for radius in (24, 8, 3, 1):
         weight = blur(inside, radius)
-        filled = np.where(inside > 0, height, np.where(weight > 1e-3, blur(height * inside, radius) / np.maximum(weight, 1e-3), filled))
-    filled = soften(filled)
-    sunken = np.zeros_like(filled)
-    for radius, depth in ((4, .0007), (14, .0022)):
-        sunken = np.maximum(sunken, smoothstep(0, 1, (blur(filled, radius) - filled) / depth))
-    return filled, blur(sunken, 2)
+        filled = np.where(inside > 0, base, np.where(weight > 1e-3, blur(base * inside, radius) / np.maximum(weight, 1e-3), filled))
+    fade = np.where(inside > 0, result["fade"], blur(result["fade"] * inside, 3) / np.maximum(blur(inside, 3), 1e-3))
+    height = blur(filled.astype(np.float32), 7) - CREASE * result["crease"] - LINE * result["line"] - FIBRE * result["fibre"]
+    dark = np.clip(.75 * result["line"] + .30 * result["crease"] + .38 * result["fibre"], 0, 1)
+    return (height * fade).astype(np.float32), (dark * fade).astype(np.float32)
 
 
 def mainland(values, links, share=.12):
@@ -720,7 +883,7 @@ def mainland(values, links, share=.12):
 
 def outlines(result):
     """Each muscle group as a value from 0 to 1 at every point: full on the belly, soft at the edge."""
-    names, under, links = result["names"], result["under"], result["links"]
+    names, under, links, belly = result["names"], result["under"], result["links"], result["vertex_swell"]
     groups = {}
     for index, (_, group) in enumerate(names):
         for name in (group or "").split(","):
@@ -731,5 +894,6 @@ def outlines(result):
         inside = np.isin(under, list(owners)).astype(float)
         # Close pinholes and drop strays, then soften the edge without spilling far onto the next muscle.
         inside = mainland(smoothstep(.35, .65, spread(inside, links, 10)), links)
-        masks[name] = smoothstep(.30, .95, spread(inside, links, 16)) * smoothstep(.1, .8, spread(inside, links, 3))
+        # Brightest on the belly, and running out softly towards the edge.
+        masks[name] = smoothstep(.25, .85, spread(inside, links, 14)) * (.45 + .55 * smoothstep(.1, .9, belly))
     return masks
