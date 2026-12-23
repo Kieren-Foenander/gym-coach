@@ -39,6 +39,10 @@ const grants = (names: Names) =>
 // Optional. When set, people after the first account can sign up with this invite code. Empty means sign-up is closed.
 const signupCode = Config.Redacted("SIGNUP_CODE").pipe(Config.withDefault(Redacted.make("")))
 
+// Optional. With both set, each MCP tool call is traced to that Braintrust project (src/server/braintrust.ts).
+const braintrustKey = Config.Redacted("BRAINTRUST_API_KEY").pipe(Config.withDefault(Redacted.make("")))
+const braintrustProject = Config.String("BRAINTRUST_PROJECT_ID").pipe(Config.withDefault(""))
+
 // Set by tools/e2e/serve.ts: the browser tests run `alchemy dev` on a machine with no Cloudflare account.
 const NO_ACCOUNT = process.env.ALCHEMY_LOCAL_STATE === "1"
 
@@ -52,6 +56,8 @@ const bindings = (names: Names, stage: string) => ({
   OAUTH_KV: grants(names),
   EXERCISE_MEDIA: exerciseMedia,
   SIGNUP_CODE: signupCode,
+  BRAINTRUST_API_KEY: braintrustKey,
+  BRAINTRUST_PROJECT_ID: braintrustProject,
   // Which copy this is, so a test copy's MCP server and connector name say so (src/domain/coach-apps.ts).
   STAGE: stage,
 })
