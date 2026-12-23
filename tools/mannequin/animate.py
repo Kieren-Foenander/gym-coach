@@ -4741,7 +4741,7 @@ def light_up(muscles):
     for mesh in (body, bpy.data.objects["skin"]):
         count = len(mesh.data.vertices)
         glow = np.zeros(count)
-        for level, groups in ((1.0, muscles.get("primary", [])), (0.6, muscles.get("secondary", []))):
+        for level, groups in ((1.0, muscles.get("primary", [])), (0.7, muscles.get("secondary", []))):
             for group in groups:
                 attribute = mesh.data.attributes.get(f"muscle:{group}")
                 if attribute is None:

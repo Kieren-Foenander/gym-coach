@@ -630,14 +630,14 @@ def blur(values, radius):
     return values
 
 
-def soften(height, fibres=.45):
+def soften(height, fibres=.9):
     """Turns hairline cracks and hard steps into rounded valleys, and keeps the fibres as a faint grain."""
     lifted = height
     for radius in (6, 3):  # close what is narrower than about 7 mm: raise it to the surface, then settle back
         lifted = extreme(extreme(lifted, radius, np.maximum), radius, np.minimum)
     lifted = height + (lifted - height) * .85
-    smooth = blur(lifted, 4)
-    return smooth + np.clip(lifted - smooth, -.0005, .0005) * fibres
+    smooth = blur(lifted, 3)
+    return smooth + np.clip(lifted - smooth, -.0007, .0007) * fibres
 
 
 def extreme(values, radius, choose):
@@ -694,7 +694,7 @@ def maps(result):
         filled = np.where(inside > 0, height, np.where(weight > 1e-3, blur(height * inside, radius) / np.maximum(weight, 1e-3), filled))
     filled = soften(filled)
     sunken = np.zeros_like(filled)
-    for radius, depth in ((6, .0011), (16, .0026)):
+    for radius, depth in ((4, .0007), (14, .0022)):
         sunken = np.maximum(sunken, smoothstep(0, 1, (blur(filled, radius) - filled) / depth))
     return filled, blur(sunken, 2)
 

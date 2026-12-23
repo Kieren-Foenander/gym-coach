@@ -924,7 +924,7 @@ def figure_material(muscles):
     links.new(pigment.outputs[0], mix.inputs["B"])
     links.new(glow, mix.inputs["Factor"])
     # Dark lines where one muscle meets the next.
-    shade = maths("SUBTRACT", 1, maths("MULTIPLY", maths("MULTIPLY", texture("muscle grooves", muscles["sunken"], 8), carved), 0.30))
+    shade = maths("SUBTRACT", 1, maths("MULTIPLY", maths("MULTIPLY", texture("muscle grooves", muscles["sunken"], 8), carved), 0.42))
     darken = nodes.new("ShaderNodeVectorMath")
     darken.operation = "SCALE"
     links.new(mix.outputs["Result"], darken.inputs[0])
@@ -991,6 +991,14 @@ def stage():
         constraint = lamp.constraints.new("TRACK_TO")
         constraint.target = bpy.data.objects["body"]
         scene.collection.objects.link(lamp)
+
+    # Light that reaches only the floor and casts nothing, so the shadows on it stay faint.
+    wash = bpy.data.objects.new("floor wash", bpy.data.lights.new("floor wash", "SUN"))
+    wash.data.energy, wash.data.use_shadow = 2.6, False
+    scene.collection.objects.link(wash)
+    receivers = bpy.data.collections.new("lit by the floor wash")
+    receivers.objects.link(floor)
+    wash.light_linking.receiver_collection = receivers
 
     camera = bpy.data.objects.new("camera", bpy.data.cameras.new("camera"))
     camera.data.lens = 60
