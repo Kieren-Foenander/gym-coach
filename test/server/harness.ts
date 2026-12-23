@@ -42,6 +42,8 @@ export interface Account {
 }
 
 export interface TestServer {
+  /** The database file, for a test that opens it another way. */
+  readonly filename: string
   /** Sends a raw request, for checking status codes and errors. */
   readonly request: (path: string, init?: { readonly body?: unknown; readonly token?: string; readonly method?: string }) => Promise<Answer>
   /** Makes an account and signs it in. */
@@ -113,6 +115,7 @@ export const makeServer = (): TestServer => {
   }
 
   return {
+    filename,
     request,
     signUp,
     seed: (email, history = seedHistory) => {
