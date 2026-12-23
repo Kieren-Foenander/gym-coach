@@ -1,7 +1,7 @@
 # Mannequin demonstrations
 
-A satin silver figure performs each exercise. Worked muscles take on a muted rose colour;
-primary muscles receive the full pigment and secondary muscles a lighter tint. Each movement
+A matte grey figure with sculpted muscles performs each exercise in an off-white studio. Worked
+muscles glow red; primary muscles receive the full pigment and secondary muscles a lighter tint. Each movement
 is a JSON spec and uses the same cached rig, shaders, equipment and frame checks.
 
 ```sh
@@ -21,12 +21,32 @@ never committed and never go under `public/`. The app streams them from the R2 b
 `gym-exercise-media` (see `src/server/media.ts`), and `publish.sh` uploads them there once
 they have been reviewed. Previews and prod read the same bucket.
 
-Run on Linux with Blender 5.2, the MPFB extension (MakeHuman, for the body and the fists),
-ffmpeg with libx264, libwebp and drawtext, bun and flock. Nothing needs downloading: MPFB
-makes the figure. Built scenes live in `$XDG_DATA_HOME/gym-trainer` (default
-`~/.local/share/gym-trainer`), and building one takes about a minute. Scene cache keys include
-the build script and Blender version. Concurrent jobs share the completed scene. If you change the installed
-MPFB assets, remove the corresponding directory under `gym-trainer/scenes` to rebuild.
+Run on Linux with Blender 5.2 or later, the MPFB extension (MakeHuman, for the body and the fists),
+ffmpeg with libx264, libwebp and drawtext, bun, git, curl, unzip and flock. If the running Blender
+has no MPFB but an older version on the same machine does, `render.sh` uses that one. A graphics
+card is needed in practice: a 1080 x 1080 frame takes about 3 seconds on an RTX 3070.
+
+The first run downloads the muscle atlas (136 MB) and, for exercises that use it, gym3d. Those,
+the baked muscles and the built scenes live in `$XDG_DATA_HOME/gym-trainer` (default
+`~/.local/share/gym-trainer`). The first scene takes about two minutes, later ones about half a minute.
+Scene cache keys include `build.py`, `anatomy.py` and the Blender version. Concurrent jobs share the
+completed scene. If you change the installed MPFB assets, remove the corresponding directory under
+`gym-trainer/scenes` to rebuild.
+
+Clips are square, 1080 x 1080. Frames render on a transparent background with only the shadows in it,
+and `render.sh` lays `BACKDROP` (`#ECECE9`, in `build.py`) behind them.
+
+## Sources and licences
+
+| What | Where from | Licence |
+| --- | --- | --- |
+| Body, skeleton, skin weights, fists | MakeHuman, through MPFB | CC0 |
+| Muscle shapes | BodyParts3D 4.0, © The Database Center for Life Science | CC BY 4.0 ([terms](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html)) |
+| Bench, barbell, plates, lat pulldown | [gym3d](https://github.com/devteamdrew/gym3d), pinned in `models.py` | MIT (`gym3d/LICENSE`) |
+
+BodyParts3D asks for a credit wherever the renders are published. Show this in the app or on its
+credits page: "BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0
+International". gym3d's MIT notice travels with its code, not with pictures of it, but a credit is kind.
 
 ## Adding an exercise
 
@@ -112,6 +132,31 @@ and one fixed anchor. A `medicine-ball` separates the ball position from the
 hand target so a release and catch can be checked at the fingertips. It
 checks ball clearance against the body, floor and optional wall.
 
+### Equipment from gym3d
+
+gym3d builds gym equipment in code with three.js. `gym3d/export.mjs` runs one of its builders in bun
+and writes a GLB with each moving part under its own name, and a JSON file with the points the animator
+needs (pad height, cable eye, pulleys, travel). `models.py` fetches the pinned commit, runs the export
+once per set of options, and loads the result. gym3d's materials are replaced with the figure's grey.
+Pieces are scaled by 0.9, because the figure is 1.62 m tall and the equipment is life-size; bar shafts
+stay 28 mm, which is what the fists are shaped around.
+
+- `{ "type": "barbell", "plates": [20, 10] }`: gym3d's Olympic bar, with these plates on each side, inside out.
+- `{ "type": "bench", "model": "olympic-flat-bench", "at": [x, y, z] }`: `at` is the middle of the pad's
+  top as for any bench. The pad is 0.40 high.
+- `{ "type": "cable", "model": "lat-pulldown", "at": [x, y], "plate": 9, "thigh_pad": 3 }`: `at` is the
+  middle of the seat, `plate` the pinned plate and `thigh_pad` the roller's hole. Keys give `bar_at`
+  (`[y, z]` of the bar's middle), `grip_out` (how far down the bar's angled end the hands hold) and
+  `elbows`. The bar hangs in line with the cable and the stack rises by the cable drawn out. The checks
+  cover the seat, both thigh rollers, the frame, the bar, the cable, the stack's travel and the loop, and
+  that the bar as drawn is where the hands grip.
+
+Grips and collisions use plain hidden cylinders in place of the detailed bars, so the frame checks stay fast.
+
+To add a piece: add a recipe to `PIECES` in `gym3d/export.mjs` that names its moving parts and reports
+its anchors, then load it with `models.Model` in the matching equipment class in `animate.py`. Look at
+close-ups of both hands at the ends of the movement as well as at the checks.
+
 ### Choosing a colour
 
 ```sh
@@ -120,11 +165,11 @@ OUT=/tmp/mannequin-review tools/mannequin/render.sh dumbbell-curl --palette \
 ```
 
 This renders all four pigments on the same quarter-cycle frame, with fixed camera, lighting,
-exposure and muscle weights. The comparison uses brick, coral,
-rose and peony. Set `DEFAULT_PIGMENT` in `build.py` to choose another for the whole library.
+exposure and muscle weights. The comparison uses ember, brick,
+coral and rose. Set `DEFAULT_PIGMENT` in `build.py` to choose another for the whole library.
 The shader mixes pigment into the base colour and adds a small emission component so surface
-shading stays visible. Broad area lights, jittered soft shadows, a low-contrast reflection
-environment and the AgX view transform provide the studio finish.
+shading stays visible. One key light, a weak fill, a rim light and an even pale room give the studio
+finish, with the Standard view transform so that the red and the backdrop keep the colours they are given.
 
 ## Coordinates
 
@@ -251,13 +296,18 @@ become `ArmSwing` and `Arm` (the upper arm's swing, then its twist) and `ForeArm
 `ForeArmRoll` (the forearm, then its twist towards the wrist). The skin deforms with
 volume-preserving skinning. Renders smooth it with two levels of subdivision; the checks use
 the plain surface. MakeHuman's helper geometry (teeth, tongue, clothes-fitting shells) is
-removed; the eyes stay.
+removed, and the head is smoothed to a plain, faceless shape.
 
-The build then paints each muscle group from `catalog.ts` as a soft region on the surface,
-measures the torso landmarks, palms and ankle height onto the rig, and saves the lit stage.
-Muscle regions were first drawn on a figure with different proportions; each point's height
-is mapped onto that figure between the knees, hip joints, neck and crown before they are
-applied.
+`anatomy.py` then carves the muscles into that skin, once for the whole library. It poses a copy of
+the body like the BodyParts3D atlas, pulls the copy onto the atlas's skin, and looks inwards from
+every point for the first muscle. That gives each muscle's outline, a relief on the surface, and a
+4096 pixel height map for the grooves and fibres. Hairline gaps are closed, valleys are rounded, and each muscle
+gets a gentle swell inside its outline. The atlas lacks the latissimus dorsi and rectus abdominis, so
+those two are drawn in code. Only the look of the skin changes: the skeleton, the weights and the plain
+surface that most checks use are MakeHuman's, so the muscles bend with the body. The glow uses the
+same outlines, grouped as in `catalog.ts`.
+
+The build also measures the torso landmarks, palms and ankle height onto the rig, and saves the lit stage.
 
 Each closed fist comes from the same MakeHuman man. Individual phalanx targets close
 the fingers around a 28 mm shaft. The build freezes and remeshes this surface at 0.8 mm,
@@ -279,9 +329,9 @@ fitting is shared, with no exercise-specific hand offsets or poses. Overhand and
 orientation follow the handle and wrist axes.
 
 `animate.py` poses the skeleton directly with two-bone solving for the arms and legs, keys every
-frame, runs the checks, and renders with Eevee.
+frame, runs the checks, and renders with Cycles.
 
-MakeHuman's assets are CC0, so the renders need no credit.
+See "Sources and licences" above for the credit that the renders need.
 
 ### Movement checkpoints
 

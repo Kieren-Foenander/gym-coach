@@ -6328,6 +6328,7 @@ def use_gpu():
             for device in preferences.devices:
                 device.use = device.type == kind
             scene.cycles.device = "GPU"
+            scene.cycles.denoising_use_gpu = True
             return
     print("No graphics card found; rendering on the processor")
 
