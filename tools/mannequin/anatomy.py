@@ -900,8 +900,8 @@ def grooves(owned, hit, inside, joined, names, whole, points, faces, owner):
 
 
 # How much rounder some muscles stand than the rest.
-FULLER = {"pectoralis": 3.8, "latissimus": 1.7, "deltoid": .75, "triceps": .75, "gluteus maximus": .35, "trapezius": .8, "abdominis": .6, "oblique": .9, "vastus": 1.3, "rectus femoris": 1.3,
-          "extensor": .7, "flexor": .7, "sternocleidomastoid": .7}
+FULLER = {"pectoralis": 4.2, "latissimus": 1.7, "deltoid": .75, "triceps": .75, "gluteus maximus": .35, "trapezius": .8, "abdominis": .6, "oblique": .9, "vastus": 1.45, "rectus femoris": 1.45, "gastrocnemius": 1.35,
+          "extensor": .85, "flexor": .85, "sternocleidomastoid": .7}
 
 
 def bellies(shape, links, joined, place):

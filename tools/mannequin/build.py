@@ -32,11 +32,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import anatomy  # noqa: E402
 
 SHAPE = {"gender": 1.0, "age": 0.5, "muscle": 1.0, "weight": 0.6, "proportions": 1.0}
-# Bulk on top of the shape above, from MakeHuman's own detail sliders. {} is each side.
-BULK = {
-    "torso-muscle-pectoral-incr": 0.3, "measure-neck-circ-decr": 0.5, "{}-upperarm-shoulder-muscle-incr": 0.1,
-    "{}-lowerarm-muscle-incr": 0.3, "{}-upperleg-muscle-incr": 0.1, "{}-lowerleg-muscle-incr": 0.4,
-}
+# Fine changes to the shape above, with MakeHuman's own detail sliders ({} is each side). The muscles' bulk is
+# not made here: a thicker body folds into itself and into pads. It is in the relief (FULLER in anatomy.py).
+DETAILS = {"measure-neck-circ-decr": 0.5}
 HIP_HEIGHT = 0.87  # the hip joints' height the exercise specs are written for
 GREY = (0.243, 0.270, 0.277)
 # Linear RGB of a worked muscle.
@@ -69,7 +67,7 @@ def make_human(scale):
     shape = TargetService.get_default_macro_info_dict()
     shape.update(SHAPE)
     human = HumanService.create_human(macro_detail_dict=shape, scale=scale)
-    for name, amount in BULK.items():
+    for name, amount in DETAILS.items():
         for side in ("l", "r") if "{}" in name else ("",):
             TargetService.load_target(human, TargetService.target_full_path(name.format(side)), weight=amount)
     TargetService.bake_targets(human)
@@ -276,7 +274,8 @@ def plain_head(human, joints):
                                         .5 * min(1, 2 * amount)) for vertex, amount in changed.items()}
         for vertex, point in eased.items():
             vertex.co = point
-    # Then most of the way to an egg: a round crown that narrows towards the chin.
+    # Then most of the way to an egg: a round crown that narrows towards the chin. The back of the skull
+    # keeps its depth, so that a head on the floor still touches it.
     for vertex in mesh.verts:
         amount = .8 * ease(centre.z - .125, centre.z - .045, vertex.co.z)
         offset = vertex.co - centre
@@ -284,7 +283,7 @@ def plain_head(human, joints):
             continue
         d = offset.normalized()
         narrow = 1 - .20 * ease(.1, 1, -d.z)
-        egg = 1 / math.sqrt((d.x / (.071 * narrow))**2 + (d.y / (.094 * narrow))**2 + (d.z / (.106 if d.z > 0 else .125))**2)
+        egg = 1 / math.sqrt((d.x / (.071 * narrow))**2 + (d.y / ((.102 if d.y > 0 else .094) * narrow))**2 + (d.z / (.106 if d.z > 0 else .125))**2)
         vertex.co = centre + d * (offset.length + (egg - offset.length) * amount)
     bmesh.ops.recalc_face_normals(mesh, faces=mesh.faces[:])
     mesh.to_mesh(human.data)

@@ -178,8 +178,9 @@ finish, with the Standard view transform so that the red and the backdrop keep t
 
 `build.py` makes the body once, for every exercise:
 
-1. `BULK` sets the build with MakeHuman's own muscle and measure sliders. Keep it modest: the skin that the checks use grows with
-   it, and a thick chest folds into the arms. Visible mass belongs in the relief (step 2). After a change run `--verify-rig` and `--check-only` on specs with pads against the body.
+1. `SHAPE` and `DETAILS` set the build with MakeHuman's own sliders. This is the body that the checks use and that
+   the specs are tuned on. Leave it alone if you can: a thicker chest folds into the arms and thicker thighs sink
+   into pads. Visible muscle mass belongs in the relief (step 2).
 2. `anatomy.py` reads from the atlas which muscle lies under each point, then models the muscles itself: a rounded
    belly for each (`BELLY`, and `FULLER` for single muscles), a line and a crease where two meet (`LINE`, `CREASE`),
    and fibres along each muscle (`FIBRE`, `POLES`, `RUNS`). `MEETINGS` softens or deepens the border between two
