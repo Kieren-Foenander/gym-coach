@@ -11,7 +11,7 @@
  *
  * e2e starts this (e2e.config.ts) and stops it when the tests finish.
  */
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { createServer } from "node:http"
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -32,6 +32,9 @@ if (existsSync(E2E_DATABASE_FILE)) {
   for (const suffix of ["", "-shm", "-wal"]) rmSync(`${last}${suffix}`, { force: true })
   rmSync(E2E_DATABASE_FILE)
 }
+
+// The build types the .sql queries from this file (tools/schema.mjs).
+execFileSync("bun", ["run", "db:types"], { stdio: "inherit" })
 
 const before = new Set(databases())
 

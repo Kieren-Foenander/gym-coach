@@ -1,8 +1,12 @@
 import { Clock, Effect, Layer, Option, Schema, Struct } from "effect"
 import { McpSchema, McpServer } from "effect/ai"
 import { SqlClient } from "effect/sql"
+import { effect } from "reylo/effect"
 import { sendTrace, type BraintrustSettings } from "./braintrust"
 import { CurrentUser } from "./repo"
+import feedbackList from "./sql/feedback/list.sql"
+import feedbackRecord from "./sql/feedback/record.sql"
+import feedbackResolve from "./sql/feedback/resolve.sql"
 
 /**
  * How AI apps say what is wrong with the MCP server (src/server/mcp.ts), so its tools can be fixed.
@@ -31,45 +35,34 @@ export interface Feedback extends NewFeedback {
 }
 
 export const recordFeedback = Effect.fn("recordFeedback")(function* (feedback: NewFeedback) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
   const now = yield* Clock.currentTimeMillis
 
-  yield* sql`
-    INSERT INTO mcp_feedback (user_id, kind, tool, message, intent, first_seen, last_seen)
-    VALUES (${user.id}, ${feedback.kind}, ${feedback.tool}, ${feedback.message.slice(0, MAX_MESSAGE)},
-      ${feedback.intent.slice(0, MAX_INTENT)}, ${now}, ${now})
-    ON CONFLICT (user_id, kind, tool, message) DO UPDATE SET
-      count = count + 1, intent = excluded.intent, last_seen = excluded.last_seen, resolved_at = NULL`
+  yield* effect(feedbackRecord, {
+    userId: user.id,
+    kind: feedback.kind,
+    tool: feedback.tool,
+    message: feedback.message.slice(0, MAX_MESSAGE),
+    intent: feedback.intent.slice(0, MAX_INTENT),
+    now,
+  })
 })
-
-/** Everyone handles their own feedback. The first account, whoever set the app up, handles everyone's. */
-const handledBy = (sql: SqlClient.SqlClient, userId: string) =>
-  sql`(user_id = ${userId} OR ${userId} = (SELECT id FROM users ORDER BY created_at, rowid LIMIT 1))`
 
 /** What is still to be dealt with: reports first, then errors, the most frequent leading. */
 export const listFeedback = Effect.fn("listFeedback")(function* (limit: number) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
-  return yield* sql<Feedback>`
-    SELECT id, kind, tool, message, intent, count, first_seen, last_seen, resolution FROM mcp_feedback
-    WHERE resolved_at IS NULL AND ${handledBy(sql, user.id)}
-    ORDER BY kind DESC, count DESC, last_seen DESC, id DESC LIMIT ${limit}`
+  const rows: ReadonlyArray<Feedback> = yield* effect(feedbackList, { userId: user.id, limit })
+
+  return rows
 })
 
 /** Marks feedback as dealt with, and answers the ids that were open. */
 export const resolveFeedback = Effect.fn("resolveFeedback")(function* (ids: ReadonlyArray<number>, resolution: string) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
   const now = yield* Clock.currentTimeMillis
 
-  // The ids go in as one JSON value because D1 takes at most 100 bound values in a query.
-  const rows = yield* sql<{ id: number }>`
-    UPDATE mcp_feedback SET resolved_at = ${now}, resolution = ${resolution}
-    WHERE resolved_at IS NULL AND id IN (SELECT value FROM json_each(${JSON.stringify(ids)}))
-      AND ${handledBy(sql, user.id)}
-    RETURNING id`
+  const rows = yield* effect(feedbackResolve, { userId: user.id, ids: [...ids], resolution, now })
 
   return rows.map((row) => row.id)
 })

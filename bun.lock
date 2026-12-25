@@ -13,6 +13,7 @@
         "effect": "4.2.1",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
+        "reylo": "0.13.0",
       },
       "devDependencies": {
         "@alchemy.run/cloudflare": "2.0.0-beta.87",
@@ -379,6 +380,22 @@
     "@redis/search": ["@redis/search@6.4.0", "", { "peerDependencies": { "@redis/client": "^6.4.0" } }, "sha512-B4L2OD5BMwbOYewQ9KGJfukLUkRQz1gc91TEOxz76KLeJsLbHB0XXa7sKMNoB3JURPWvhuY0PE04fHQVYZPZKg=="],
 
     "@redis/time-series": ["@redis/time-series@6.4.0", "", { "peerDependencies": { "@redis/client": "^6.4.0" } }, "sha512-5QpeIlX/r0h0//JfJ8h4/Il9i0SGHhnOkdcocOhFDp0pb8VgVCEkxeCkUx8IR3g3rlq+uiPIf4NCueveHS9Vbw=="],
+
+    "@reylosql/engine-darwin-arm64": ["@reylosql/engine-darwin-arm64@0.13.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-npL7DM9EMv5gvU8nLbNqinFSKrTveHuv4nxNNNHRcTVF/VDFhdVIUPdl3Xw/1ET4+7hwZU708e3ylBRdVMPiuA=="],
+
+    "@reylosql/engine-darwin-x64": ["@reylosql/engine-darwin-x64@0.13.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-MRAYkAY6YTdzYfw0WvRL99ZpfiwBVCFMngPm6mfebi2OcTrdvCktTPfrLyc6I0idr1H2Q7RFop0kbfHtlBKrRQ=="],
+
+    "@reylosql/engine-linux-arm64": ["@reylosql/engine-linux-arm64@0.13.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-kFB9bUXZzA3QcpSQ24vrEqfWUqw+JzsfpFfn/y/uqax5OuSYpVP8R5rKO73bb/BBAanrp9yjwjSyIoQjYRz2Tw=="],
+
+    "@reylosql/engine-linux-arm64-musl": ["@reylosql/engine-linux-arm64-musl@0.13.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-Wi09nDezM2TCHc4x1dB5/782REZL14MAC+XgHti7FgPMlPH43N+TePCafvqIqdogukt/Cspu0LodULuOjdl4vw=="],
+
+    "@reylosql/engine-linux-x64": ["@reylosql/engine-linux-x64@0.13.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-xpX2KWdBv3KEbKTxaq0G7V47fmpZZq5OCldMAi6qZTvXjK6kzE4W9xzA+rHjmTMD9MDROlrubb/MqiAYGE0vdg=="],
+
+    "@reylosql/engine-linux-x64-musl": ["@reylosql/engine-linux-x64-musl@0.13.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-Y0saHN8OeWeVXHpUuHvDunCCAs9zKRKYIPqMeyJSrzWaxatFwo47WLj4RytyH3iVTx1wLqslECos1IT161oLQw=="],
+
+    "@reylosql/engine-win32-arm64": ["@reylosql/engine-win32-arm64@0.13.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-67OIkL/jHDFBI14v2Q2tsU+czBjj+xy2Ig4aUhuX/vvLJhnADFOuR08fn4TPEaLsc2rcgL3vsEIUkUl/1n3qAQ=="],
+
+    "@reylosql/engine-win32-x64": ["@reylosql/engine-win32-x64@0.13.0", "", { "os": "win32", "cpu": "x64" }, "sha512-bYASueMmDaoYSawFGp8VsRhaK8p5jiHkVCOimT/vaUWSo9/7C685CCOTR/sSEnXXNbeI2ou7AZNgb+lz39y+fw=="],
 
     "@rolldown/binding-android-arm-eabi": ["@rolldown/binding-android-arm-eabi@1.2.16", "", { "os": "android", "cpu": "arm" }, "sha512-ia3DwAs0OsMGS7+IConptSiyk9pEXkOx/AbJ2n/lAGxH3QkWQus1t8d7gnAT38FCU2sQu8lUbeR6AiZFv4JxaA=="],
 
@@ -763,6 +780,8 @@
     "require-from-string": ["require-from-string@2.0.2", "", {}, "sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw=="],
 
     "resolve-pkg-maps": ["resolve-pkg-maps@1.0.0", "", {}, "sha512-seS2Tj26TBVOC2NIc2rOe2y2ZO7efxITtLZcGSOnHHNOQ7CkiUBfw0Iw2ck6xkIhPwLhKNLS8BO+hEpngQlqzw=="],
+
+    "reylo": ["reylo@0.13.0", "", { "optionalDependencies": { "@reylosql/engine-darwin-arm64": "0.13.0", "@reylosql/engine-darwin-x64": "0.13.0", "@reylosql/engine-linux-arm64": "0.13.0", "@reylosql/engine-linux-arm64-musl": "0.13.0", "@reylosql/engine-linux-x64": "0.13.0", "@reylosql/engine-linux-x64-musl": "0.13.0", "@reylosql/engine-win32-arm64": "0.13.0", "@reylosql/engine-win32-x64": "0.13.0" }, "peerDependencies": { "effect": "^4.1.6", "slonik": ">=49.12.0" }, "optionalPeers": ["effect", "slonik"], "bin": { "reylo": "src/cli.js" } }, "sha512-87owh4G6TKzD26wIWJN59BqBP3wmlJLMqemr47x5imdPuEVi0CzmeuHQ9d8f1ug48JKroH6+4h+/Fjqxr9ae2A=="],
 
     "rolldown": ["rolldown@1.2.16", "", { "dependencies": { "@oxc-project/types": "=0.156.0", "@rolldown/pluginutils": "^1.0.0" }, "optionalDependencies": { "@rolldown/binding-android-arm-eabi": "1.2.16", "@rolldown/binding-android-arm64": "1.2.16", "@rolldown/binding-darwin-arm64": "1.2.16", "@rolldown/binding-darwin-x64": "1.2.16", "@rolldown/binding-freebsd-x64": "1.2.16", "@rolldown/binding-linux-arm-gnueabihf": "1.2.16", "@rolldown/binding-linux-arm64-gnu": "1.2.16", "@rolldown/binding-linux-arm64-musl": "1.2.16", "@rolldown/binding-linux-ppc64-gnu": "1.2.16", "@rolldown/binding-linux-s390x-gnu": "1.2.16", "@rolldown/binding-linux-x64-gnu": "1.2.16", "@rolldown/binding-linux-x64-musl": "1.2.16", "@rolldown/binding-openharmony-arm64": "1.2.16", "@rolldown/binding-win32-arm64-msvc": "1.2.16", "@rolldown/binding-win32-x64-msvc": "1.2.16" }, "bin": { "rolldown": "./bin/cli.mjs" } }, "sha512-bWvlMpFKiTfDKfnK7FC2MPgPeWCf/Kpwsq49ApdW+FQaBZb6O6dZ4MAPbPUjp7hYQrw/RobqCzn64BRrQecGHw=="],
 

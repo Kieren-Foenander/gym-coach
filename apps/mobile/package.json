@@ -16,8 +16,8 @@
     "config:dev": "APP_VARIANT=development expo config",
     "export": "expo export --platform ios --platform android --output-dir dist",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "check": "tsc --noEmit && vitest run"
+    "typecheck": "bun run --cwd ../.. db:types && tsc --noEmit --runExternalCode",
+    "check": "bun run --cwd ../.. db:types && tsc --noEmit --runExternalCode && vitest run"
   },
   "dependencies": {
     "@expo-google-fonts/barlow-condensed": "^0.4.1",

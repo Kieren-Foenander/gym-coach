@@ -85,7 +85,8 @@ export const suggestTarget = (exercise: string): MiniTarget => {
 /** The same exercise, whatever the case or the spaces around it. */
 /**
  * What two names of an exercise are compared by: trimmed, in one Unicode form, lower case. The
- * server keeps it beside every set, so the database matches sets to targets the same way (MET_NOW).
+ * server keeps it beside every set, so the database matches sets to targets
+ * the same way (src/server/sql/minis/days_recompute.sql).
  */
 export const exerciseKey = (name: string): string => name.trim().normalize("NFC").toLowerCase()
 

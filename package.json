@@ -4,15 +4,16 @@
   "type": "module",
   "packageManager": "bun@1.4.4",
   "scripts": {
-    "dev": "alchemy dev",
-    "build": "vite build",
-    "deploy": "alchemy deploy",
+    "db:types": "node tools/schema.mjs",
+    "dev": "bun run db:types && alchemy dev",
+    "build": "bun run db:types && vite build",
+    "deploy": "bun run db:types && alchemy deploy",
     "destroy": "alchemy destroy",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "lint": "oxlint --type-aware",
-    "lint:fix": "oxlint --type-aware --fix",
-    "check": "oxlint --type-aware && tsc --noEmit && vitest run",
+    "typecheck": "bun run db:types && tsc --noEmit --runExternalCode",
+    "test": "bun run db:types && vitest run",
+    "lint": "bun run db:types && OXLINT_TSGOLINT_PATH=tools/oxlint/tsrs-lint.sh oxlint --type-aware",
+    "lint:fix": "bun run db:types && OXLINT_TSGOLINT_PATH=tools/oxlint/tsrs-lint.sh oxlint --type-aware --fix",
+    "check": "bun run db:types && OXLINT_TSGOLINT_PATH=tools/oxlint/tsrs-lint.sh oxlint --type-aware && tsc --noEmit --runExternalCode && vitest run",
     "prepare": "git config core.hooksPath .githooks || true",
     "e2e": "e2e run --target web",
     "e2e:screenshots": "tools/e2e/screenshots.sh"
@@ -25,7 +26,8 @@
     "@tanstack/react-start": "^1.170.1",
     "effect": "4.2.1",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "reylo": "0.13.0"
   },
   "devDependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.87",

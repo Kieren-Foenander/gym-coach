@@ -1,7 +1,15 @@
 import { Clock, Effect } from "effect"
-import { SqlClient } from "effect/sql"
+import { effect } from "reylo/effect"
 import { Invalid, Unauthorized } from "./errors"
-import { toUser, type UserRow } from "./repo"
+import { toUser } from "./repo"
+import sessionAdd from "./sql/auth/session_add.sql"
+import sessionDelete from "./sql/auth/session_delete.sql"
+import sessionsDeleteExpired from "./sql/auth/sessions_delete_expired.sql"
+import userAdd from "./sql/auth/user_add.sql"
+import userByEmail from "./sql/auth/user_by_email.sql"
+import userByIdQuery from "./sql/auth/user_by_id.sql"
+import userBySession from "./sql/auth/user_by_session.sql"
+import usersCount from "./sql/auth/users_count.sql"
 
 export const SESSION_COOKIE = "gym_session"
 export const SESSION_DAYS = 90
@@ -52,16 +60,11 @@ export const verifyPassword = (password: string, stored: string) =>
     return constantTimeEqual(actual, fromHex(hash))
   })
 
-const USER_COLUMNS = `u.id, u.email, u.display_name, u.unit, u.goal, u.training_context, u.calorie_target, u.protein_target,
-  u.streak_goals`
-
 const createSession = Effect.fn("createSession")(function* (userId: string) {
-  const sql = yield* SqlClient.SqlClient
   const token = toHex(crypto.getRandomValues(new Uint8Array(32)))
   const current = yield* Clock.currentTimeMillis
-  yield* sql`DELETE FROM sessions WHERE expires_at < ${current}`
-  yield* sql`INSERT INTO sessions (token_hash, user_id, expires_at)
-    VALUES (${yield* sha256(token)}, ${userId}, ${current + SESSION_MS})`
+  yield* effect(sessionsDeleteExpired, { now: current })
+  yield* effect(sessionAdd, { tokenHash: yield* sha256(token), userId, expiresAt: current + SESSION_MS })
 
   return token
 })
@@ -79,10 +82,9 @@ export const signUp = Effect.fn("signUp")(function* (
   },
   signupCode: string | undefined,
 ) {
-  const sql = yield* SqlClient.SqlClient
-  const counts = yield* sql<{ count: number }>`SELECT COUNT(*) AS count FROM users`
+  const { count } = yield* effect(usersCount)
 
-  if (counts[0]!.count > 0) {
+  if (count > 0) {
     if (!signupCode) return yield* new Invalid({ reason: "Sign-up is closed" })
     const given = encoder.encode(input.inviteCode ?? "")
 
@@ -91,24 +93,23 @@ export const signUp = Effect.fn("signUp")(function* (
     }
   }
 
-  const existing = yield* sql`SELECT id FROM users WHERE email = ${input.email}`
+  const existing = yield* effect(userByEmail, { email: input.email })
 
-  if (existing.length > 0) return yield* new Invalid({ reason: "An account with that email already exists" })
+  if (existing) return yield* new Invalid({ reason: "An account with that email already exists" })
   const id = crypto.randomUUID()
-  yield* sql`INSERT INTO users (id, email, password_hash, display_name, created_at)
-    VALUES (${id}, ${input.email}, ${yield* hashPassword(input.password)}, ${input.displayName},
-      ${yield* Clock.currentTimeMillis})`
+  yield* effect(userAdd, {
+    id,
+    email: input.email,
+    passwordHash: yield* hashPassword(input.password),
+    displayName: input.displayName,
+    createdAt: yield* Clock.currentTimeMillis,
+  })
 
   return yield* createSession(id)
 })
 
 export const signIn = Effect.fn("signIn")(function* (input: { readonly email: string; readonly password: string }) {
-  const sql = yield* SqlClient.SqlClient
-
-  const rows = yield* sql<{ id: string; passwordHash: string }>`
-    SELECT id, password_hash FROM users WHERE email = ${input.email}`
-
-  const user = rows[0]
+  const user = yield* effect(userByEmail, { email: input.email })
 
   // Hash even when the account is missing so timing does not reveal which emails exist.
   const ok = yield* verifyPassword(
@@ -123,35 +124,25 @@ export const signIn = Effect.fn("signIn")(function* (input: { readonly email: st
 
 export const signOut = Effect.fn("signOut")(function* (token: string | undefined) {
   if (!token) return
-  const sql = yield* SqlClient.SqlClient
-  yield* sql`DELETE FROM sessions WHERE token_hash = ${yield* sha256(token)}`
+  yield* effect(sessionDelete, { tokenHash: yield* sha256(token) })
 })
 
 export const userFromSession = Effect.fn("userFromSession")(function* (token: string | undefined) {
   if (!token) return yield* new Unauthorized()
-  const sql = yield* SqlClient.SqlClient
-
-  const rows = yield* sql<UserRow>`
-    SELECT ${sql.unsafe(USER_COLUMNS)} FROM sessions s JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ${yield* sha256(token)} AND s.expires_at > ${yield* Clock.currentTimeMillis}`
-
-  const row = rows[0]
+  const row = yield* effect(userBySession, { tokenHash: yield* sha256(token), now: yield* Clock.currentTimeMillis })
 
   return row ? toUser(row) : yield* new Unauthorized()
 })
 
 export const userById = Effect.fn("userById")(function* (userId: string) {
-  const sql = yield* SqlClient.SqlClient
-  const rows = yield* sql<UserRow>`SELECT ${sql.unsafe(USER_COLUMNS)} FROM users u WHERE u.id = ${userId}`
-  const row = rows[0]
+  const row = yield* effect(userByIdQuery, { id: userId })
 
   return row ? toUser(row) : yield* new Unauthorized()
 })
 
 export const signupStatus = Effect.fn("signupStatus")(function* (signupCode: string | undefined) {
-  const sql = yield* SqlClient.SqlClient
-  const counts = yield* sql<{ count: number }>`SELECT COUNT(*) AS count FROM users`
-  const firstUser = counts[0]!.count === 0
+  const { count } = yield* effect(usersCount)
+  const firstUser = count === 0
 
   return { firstUser, open: firstUser || Boolean(signupCode) }
 })

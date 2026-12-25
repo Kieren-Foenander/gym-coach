@@ -10,6 +10,7 @@ You log sets in the app. The app adjusts target weights with a simple built-in r
 
 - TanStack Start on Cloudflare Workers (`src/server.ts` is the Worker entry)
 - Effect v4 for the server: `effect/sql` on D1, `effect/ai` for the MCP server, Schema for every input
+- [Reylo](https://reylo.dev) types the SQL: a `.sql` file is imported as a query, and its types come from the migrations
 - D1 for data, KV for OAuth grants (`@cloudflare/workers-oauth-provider`)
 - Alchemy for infrastructure and deploys (`alchemy.run.ts`), GitHub Actions for CI and CD
 - Tailwind v4, installable as a PWA on iPhone
@@ -17,6 +18,7 @@ You log sets in the app. The app adjusts target weights with a simple built-in r
 ```
 src/domain/     pure logic: progression rule, input schemas, starter plans, the exercise library
 src/server/     Effect code: repository (repo.ts), auth, MCP tools (mcp.ts), the calls clients make (calls.ts)
+src/server/sql/ every query, one per .sql file, typed by Reylo
 src/functions/  server functions the web screens call
 src/routes/     web screens
 apps/mobile/    the native iPhone and Android app (see its README)
@@ -35,7 +37,9 @@ bun run dev
 
 The first account needs no invite. To let more people sign up locally, copy `.env.example` to `.env`.
 
-`bun run check` runs lint, typecheck and tests. Lint is type-aware: oxlint uses [tsrs](https://github.com/oxc-project/tsrs) for the type information, while `tsc` stays the type checker.
+You need Node 24 or later beside Bun: Reylo and the schema script (`bun run db:types`) run on it. The scripts run `db:types` themselves; run it by hand after pulling a new migration with an editor open.
+
+`bun run check` runs lint, typecheck and tests. Lint is type-aware: oxlint uses [tsrs](https://github.com/oxc-project/tsrs) for the type information, while `tsc` stays the type checker. Run it with `bun run lint`, not `oxlint` directly: the script tells tsrs how to read the `.sql` files.
 
 ### Checks before a change ships
 

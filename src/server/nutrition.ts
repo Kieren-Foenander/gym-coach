@@ -1,24 +1,26 @@
 import { Clock, Effect } from "effect"
-import { SqlClient } from "effect/sql"
+import { effect } from "reylo/effect"
 import { daysBetween } from "~/domain/days"
 import {
   HEALTH_NUTRIENTS,
   MAX_NUTRITION_DAYS,
   nutritionDays,
-  type FoodEntry,
   type FoodSource,
   type NutritionTargets,
 } from "~/domain/nutrition"
 import type { FoodInput } from "~/domain/schema"
 import { Invalid, NotFound } from "./errors"
 import { CurrentUser } from "./repo"
+import foodAdd from "./sql/food/add.sql"
+import foodDelete from "./sql/food/delete.sql"
+import foodHealth from "./sql/food/health.sql"
+import foodList from "./sql/food/list.sql"
+import foodUpdate from "./sql/food/update.sql"
 
 /**
  * The food log: entries logged in the app or by the coach, read back next to what Apple
  * Health has from a food tracker. See src/domain/nutrition.ts for the rules.
  */
-
-const FOOD_COLUMNS = `id, day, description, calories, protein, carbs, fat, source, created_at`
 
 /** The Health daily metrics that hold food, as opposed to sleep, steps and the rest. */
 const DIETARY_METRICS = Object.values(HEALTH_NUTRIENTS)
@@ -34,31 +36,35 @@ const checkSpan = (from: string, to: string) => {
 }
 
 export const logFood = Effect.fn("logFood")(function* (day: string, food: FoodInput, source: FoodSource) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
   const now = yield* Clock.currentTimeMillis
 
-  const rows = yield* sql<FoodEntry>`
-    INSERT INTO food_entries (user_id, day, description, calories, protein, carbs, fat, source, created_at)
-    VALUES (${user.id}, ${day}, ${food.description}, ${food.calories}, ${food.protein ?? null}, ${food.carbs ?? null},
-      ${food.fat ?? null}, ${source}, ${now})
-    RETURNING ${sql.unsafe(FOOD_COLUMNS)}`
-
-  return rows[0]!
+  return yield* effect(foodAdd, {
+    userId: user.id,
+    day,
+    description: food.description,
+    calories: food.calories,
+    protein: food.protein ?? null,
+    carbs: food.carbs ?? null,
+    fat: food.fat ?? null,
+    source,
+    createdAt: now,
+  })
 })
 
 /** Changes an entry's food. It keeps its day and who logged it. */
 export const updateFood = Effect.fn("updateFood")(function* (foodId: number, food: FoodInput) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<FoodEntry>`
-    UPDATE food_entries SET description = ${food.description}, calories = ${food.calories}, protein = ${food.protein ?? null},
-      carbs = ${food.carbs ?? null}, fat = ${food.fat ?? null}
-    WHERE id = ${foodId} AND user_id = ${user.id}
-    RETURNING ${sql.unsafe(FOOD_COLUMNS)}`
-
-  const entry = rows[0]
+  const entry = yield* effect(foodUpdate, {
+    id: foodId,
+    userId: user.id,
+    description: food.description,
+    calories: food.calories,
+    protein: food.protein ?? null,
+    carbs: food.carbs ?? null,
+    fat: food.fat ?? null,
+  })
 
   if (!entry) return yield* new NotFound({ what: `Food entry ${foodId}` })
 
@@ -66,12 +72,11 @@ export const updateFood = Effect.fn("updateFood")(function* (foodId: number, foo
 })
 
 export const deleteFood = Effect.fn("deleteFood")(function* (foodId: number) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<{ id: number }>`DELETE FROM food_entries WHERE id = ${foodId} AND user_id = ${user.id} RETURNING id`
+  const deleted = yield* effect(foodDelete, { id: foodId, userId: user.id })
 
-  if (rows.length === 0) return yield* new NotFound({ what: `Food entry ${foodId}` })
+  if (!deleted) return yield* new NotFound({ what: `Food entry ${foodId}` })
 })
 
 /**
@@ -79,20 +84,14 @@ export const deleteFood = Effect.fn("deleteFood")(function* (foodId: number) {
  * Health had. The targets come along so a screen needs nothing else.
  */
 export const getNutrition = Effect.fn("getNutrition")(function* (from: string, to: string) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
   yield* checkSpan(from, to)
 
   const { entries, health } = yield* Effect.all(
     {
-      entries: sql<FoodEntry>`
-        SELECT ${sql.unsafe(FOOD_COLUMNS)} FROM food_entries
-        WHERE user_id = ${user.id} AND day >= ${from} AND day <= ${to}
-        ORDER BY day, created_at, id`,
-      health: sql<{ day: string; metric: string; value: number }>`
-        SELECT day, metric, value FROM health_daily
-        WHERE user_id = ${user.id} AND day >= ${from} AND day <= ${to} AND ${sql.in("metric", DIETARY_METRICS)}`,
+      entries: effect(foodList, { userId: user.id, from, to }),
+      health: effect(foodHealth, { userId: user.id, from, to, metrics: DIETARY_METRICS }),
     },
     { concurrency: 2 },
   )

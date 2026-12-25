@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { HEALTH_METRICS } from "~/domain/health"
 import { PLAN_TEMPLATES } from "~/domain/templates"
 import { makeServer, seedHistory, type TestServer } from "./harness"
 
@@ -79,6 +80,15 @@ describe("accounts", () => {
     expect((await server.request("call/getSession", { token })).status).toBe(200)
     await server.request("account/sign-out", { token })
     expect((await server.request("call/getSession", { token })).status).toBe(401)
+  })
+
+  it("knows an account by its email however it is typed", async () => {
+    await server.signUp("Me@Example.com")
+
+    const signIn = await server.request("account/sign-in", { body: { email: "ME@example.COM", password: "a long enough password" } })
+
+    expect(signIn.status).toBe(200)
+    await expect(server.signUp("me@EXAMPLE.com")).rejects.toThrow("Sign-up failed")
   })
 
   it("keeps each account's data to itself", async () => {
@@ -314,5 +324,59 @@ describe("food and Health", () => {
 
     expect(calendar).toHaveLength(1)
     expect((await me.call("getWorkout", { workoutId: calendar[0]!.id })).exercises[0]!.exerciseName).toBe("Walk")
+  })
+
+  it("takes a full sync from Apple Health, sent twice, with times between milliseconds", async () => {
+    const me = await server.signUp()
+    const now = Date.now()
+    const day = "2026-11-18"
+    const body = Array.from({ length: 180 }, (_, index) => ({ healthId: `body-${index}`, kind: "weight" as const, value: 80, measuredAt: now - index * 60_000.25 }))
+    const daily = HEALTH_METRICS.map((metric) => ({ day, metric, value: 12.5 }))
+    const startedAt = now - 7_200_000.5
+    const run = { healthId: "run-1", activity: 37, indoor: false, startedAt, endedAt: startedAt + 1_800_000.25, durationSeconds: 1800 }
+    // The same run from a second app: it joins the first one's workout.
+    const copy = { ...run, healthId: "run-2", startedAt: startedAt + 1000 }
+
+    const first = await me.call("importHealth", { body, daily, workouts: [run, copy] })
+    const second = await me.call("importHealth", { body, daily, workouts: [run, copy] })
+
+    expect(first).toEqual({ measurements: 180, workouts: 2, logged: 2, days: 1 })
+    expect(second).toEqual({ measurements: 0, workouts: 0, logged: 0, days: 1 })
+    expect(await me.call("getCalendar", {})).toHaveLength(1)
+    expect(server.readText("SELECT CAST(started_at AS TEXT) FROM health_workouts WHERE health_id = 'run-1'")).toBe(String(startedAt))
+    expect(server.readText("SELECT CAST(count(*) AS TEXT) FROM health_daily")).toBe(String(HEALTH_METRICS.length))
+  })
+
+  it("removes what was deleted in Apple Health, for that account only", async () => {
+    const me = await server.signUp()
+    const other = await server.signUp()
+    const startedAt = Date.now() - 7_200_000
+    const run = { healthId: "run-1", activity: 37, indoor: false, startedAt, endedAt: startedAt + 1_800_000, durationSeconds: 1800 }
+
+    const records = {
+      body: [{ healthId: "body-1", kind: "weight" as const, value: 80, measuredAt: startedAt }],
+      daily: [
+        { day: "2026-11-18", metric: "steps" as const, value: 9000 },
+        { day: "2026-11-18", metric: "sleep" as const, value: 7.5 },
+      ],
+      workouts: [run, { ...run, healthId: "run-2" }],
+    }
+
+    await me.call("importHealth", records)
+    await other.call("importHealth", records)
+
+    // The second copy of the run still stands for the workout.
+    await me.call("importHealth", { deleted: ["body-1", "run-1", "unknown"] })
+    expect(await me.call("getCalendar", {})).toHaveLength(1)
+
+    await me.call("importHealth", { deleted: ["run-2"], daily: [{ day: "2026-11-18", metric: "steps", value: 0 }] })
+    expect(await me.call("getCalendar", {})).toEqual([])
+
+    const left = (table: string) =>
+      server.readText(`SELECT CAST(count(*) AS TEXT) FROM ${table} WHERE user_id = (SELECT id FROM users WHERE email = '${me.email}')`)
+
+    expect([left("body_measurements"), left("health_workouts"), left("workouts"), left("health_daily")]).toEqual(["0", "0", "0", "1"])
+    expect(await other.call("getCalendar", {})).toHaveLength(1)
+    expect(server.readText("SELECT CAST(count(*) AS TEXT) FROM workout_sets")).toBe("1")
   })
 })
