@@ -15,6 +15,7 @@ import { call } from "@/api/session"
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronIcon, FlameIcon } from "@/components/icons"
 import { Button, Card, CARD_CLASS, Display, Divider, ErrorNote, Eyebrow, Loading, PageTitle, Screen, SectionTitle, Text } from "@/components/ui"
 import { useAction, useCall } from "@/data/calls"
+import { GoalCard } from "@/features/goals/GoalCard"
 import { RecoveryCard } from "@/features/health/RecoveryCard"
 import { MiniCard } from "@/features/minis/MiniCard"
 import { NutritionCard } from "@/features/nutrition/NutritionCard"
@@ -134,6 +135,8 @@ export function TodayScreen() {
           <Text className="pt-2 text-sm text-faint">An open workout follows no plan. You add exercises as you go.</Text>
         </>
       )}
+
+      <GoalCard now={now} />
 
       <RecoveryCard now={now} />
 

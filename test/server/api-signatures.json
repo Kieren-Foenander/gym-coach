@@ -19,12 +19,95 @@
       "null"
     ]
   },
+  "createGoal": {
+    "fields": {
+      "current": {
+        "kinds": [
+          "null"
+        ],
+        "fields": {
+          "date": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          },
+          "value": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          }
+        }
+      },
+      "distance": {
+        "kinds": [
+          "null",
+          "number"
+        ]
+      },
+      "exerciseName": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "id": {
+        "kinds": [
+          "number"
+        ]
+      },
+      "metric": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "start": {
+        "kinds": [
+          "null"
+        ],
+        "fields": {
+          "date": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          },
+          "value": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          }
+        }
+      },
+      "startDay": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "target": {
+        "kinds": [
+          "number"
+        ]
+      },
+      "targetDay": {
+        "kinds": [
+          "string"
+        ]
+      }
+    }
+  },
   "deleteCoachNote": {
     "kinds": [
       "null"
     ]
   },
   "deleteFood": {
+    "kinds": [
+      "null"
+    ]
+  },
+  "deleteGoal": {
     "kinds": [
       "null"
     ]
@@ -215,6 +298,87 @@
           ]
         },
         "name": {
+          "kinds": [
+            "string"
+          ]
+        }
+      }
+    }
+  },
+  "getGoals": {
+    "array": true,
+    "items": {
+      "fields": {
+        "current": {
+          "kinds": [
+            "null"
+          ],
+          "fields": {
+            "date": {
+              "kinds": [
+                "null",
+                "number"
+              ]
+            },
+            "value": {
+              "kinds": [
+                "null",
+                "number"
+              ]
+            }
+          }
+        },
+        "distance": {
+          "kinds": [
+            "null",
+            "number"
+          ]
+        },
+        "exerciseName": {
+          "kinds": [
+            "string"
+          ]
+        },
+        "id": {
+          "kinds": [
+            "number"
+          ]
+        },
+        "metric": {
+          "kinds": [
+            "string"
+          ]
+        },
+        "start": {
+          "kinds": [
+            "null"
+          ],
+          "fields": {
+            "date": {
+              "kinds": [
+                "null",
+                "number"
+              ]
+            },
+            "value": {
+              "kinds": [
+                "null",
+                "number"
+              ]
+            }
+          }
+        },
+        "startDay": {
+          "kinds": [
+            "string"
+          ]
+        },
+        "target": {
+          "kinds": [
+            "number"
+          ]
+        },
+        "targetDay": {
           "kinds": [
             "string"
           ]
@@ -2084,6 +2248,84 @@
         ]
       },
       "source": {
+        "kinds": [
+          "string"
+        ]
+      }
+    }
+  },
+  "updateGoal": {
+    "fields": {
+      "current": {
+        "kinds": [
+          "null"
+        ],
+        "fields": {
+          "date": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          },
+          "value": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          }
+        }
+      },
+      "distance": {
+        "kinds": [
+          "null",
+          "number"
+        ]
+      },
+      "exerciseName": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "id": {
+        "kinds": [
+          "number"
+        ]
+      },
+      "metric": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "start": {
+        "kinds": [
+          "null"
+        ],
+        "fields": {
+          "date": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          },
+          "value": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          }
+        }
+      },
+      "startDay": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "target": {
+        "kinds": [
+          "number"
+        ]
+      },
+      "targetDay": {
         "kinds": [
           "string"
         ]

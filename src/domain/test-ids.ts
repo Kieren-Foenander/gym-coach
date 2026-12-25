@@ -1,4 +1,5 @@
 import { slugFor } from "./catalog"
+import type { GoalMetric } from "./goals"
 import type { MiniUnit } from "./minis"
 import type { SetType } from "./sets"
 import type { SettingsPage } from "./settings"
@@ -81,6 +82,8 @@ export const testIds = {
     /** Start a plan day other than the next one, keyed by its name. */
     startDay: (name: string) => `today.start-day:${slugFor(name)}`,
     startOpenWorkout: "today.start-open-workout",
+    /** The goals card, which opens the goals screen. */
+    goalCard: "today.goal-card",
     /** The mini workouts card, which opens the mini workouts screen. */
     miniCard: "today.mini-card",
     /** One target on the card, keyed by its exercise; `data-value` is what is done today. */
@@ -90,6 +93,24 @@ export const testIds = {
   dayRings: {
     /** One goal's ring, keyed by the ring (src/domain/streaks.ts RINGS). */
     ring: keyed<Ring>("day-rings.ring"),
+  },
+  goals: {
+    /** Back to where the screen was opened from, in the native app. */
+    back: "goals.back",
+    /** One goal's progress, keyed by its id: `data-state` is how it is going (GOAL_STATES) and `data-value` where it is now. */
+    goal: keyed<number>("goals.goal"),
+    /** Opens a goal to change it, keyed by its id. */
+    edit: keyed<number>("goals.edit"),
+    add: "goals.add",
+    /** What a new goal is about; picked or not in `data-state`. */
+    metric: (metric: GoalMetric) => `goals.metric:${slugFor(metric)}`,
+    distance: "goals.distance",
+    target: "goals.target",
+    targetDay: "goals.target-day",
+    /** Sets the date this many weeks from today. */
+    weeks: keyed<number>("goals.weeks"),
+    save: "goals.save",
+    remove: "goals.remove",
   },
   minis: {
     /** Back to where the screen was opened from, in the native app. */

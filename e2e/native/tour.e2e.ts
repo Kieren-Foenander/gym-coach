@@ -82,6 +82,23 @@ describe("a tour of the main screens", { serial: true, requires: ["device"] }, (
     await expect(screen.getByTestId(testIds.today.mini("Push-Up"))).toBeVisible()
   })
 
+  test("sets a goal and goes back to Today", async ({ app, device, screen }) => {
+    await screen.getByTestId(testIds.today.goalCard).tap()
+    await screen.getByTestId(testIds.goals.add).tap()
+    await screen.getByTestId(testIds.goals.metric("bodyFat")).tap()
+    await screen.getByTestId(testIds.goals.target).fill("12")
+    await device.dismissKeyboard()
+    await screen.getByTestId(testIds.goals.weeks(8)).tap()
+    await app.screenshot("02d-new-goal")
+    await screen.getByTestId(testIds.goals.save).tap()
+    await expect(screen.getByTestId(testIds.goals.add)).toBeVisible()
+    await app.screenshot("02e-goals")
+
+    // Removing asks in one of the system's own dialogs, so the goal stays. The tour's server is made afresh.
+    await screen.getByTestId(testIds.goals.back).tap()
+    await expect(screen.getByTestId(testIds.today.goalCard)).toBeVisible()
+  })
+
   test("logs a warm-up in an open workout, then takes it out and leaves no workout behind", async ({ app, device, screen }) => {
     await screen.getByTestId(testIds.today.startOpenWorkout).tap()
     await screen.getByTestId(testIds.workout.addExercise).tap()

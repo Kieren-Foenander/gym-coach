@@ -9,6 +9,7 @@ import { HEALTH_METRIC_INFO, HEALTH_METRICS } from "~/domain/health"
 import { daysAround, shiftDay } from "~/domain/days"
 import { groupByDay, isTotalsEmpty, NUTRIENT_INFO, TARGET_LIMITS } from "~/domain/nutrition"
 import { DELOAD_FACTOR, MISSES_BEFORE_DELOAD } from "~/domain/progression"
+import { describePace, GOAL_STATES, goalPace, goalTitle, type Goal } from "~/domain/goals"
 import { formatMinute, WEEKDAY_SHORT } from "~/domain/minis"
 import { describeGoal } from "~/domain/streaks"
 import {
@@ -16,6 +17,8 @@ import {
   MiniSettingsInput,
   ExercisePrescription,
   FoodInput,
+  GoalInput,
+  GoalPatch,
   Id,
   MeasurementInput,
   measurementUnit,
@@ -27,6 +30,7 @@ import {
 import { Invalid, type DomainError } from "./errors"
 import type { BraintrustSettings } from "./braintrust"
 import * as Feedback from "./feedback"
+import * as Goals from "./goals"
 import * as Health from "./health"
 import * as Minis from "./minis"
 import * as Nutrition from "./nutrition"
@@ -55,6 +59,7 @@ How the app works:
 - create_plan replaces the active plan (the old one is archived). Ask before replacing a plan the user is in the middle of.
 - Mini workouts are small sets the user does at home through the day, such as 25 push-ups at a time toward 100 a day. The app sends nudges to their phone at random times inside a window they set, each asking for what keeps them on course. Read them with get_mini_workouts, change the targets or the window with update_mini_workouts, and record a set the user tells you about with log_mini_workout. They are kept apart from workouts: they never appear in the training history and do not count toward training streaks.
 - Streak goals decide what the app's calendar and streak count: each goal is an activity ("training" is any workout except walks, "walking" is walks only, "any" is both, "minis" is days every mini workout target was met) and how often (every day, or a number of days a week). There are one to three, the first leading. A walk is a workout whose only exercise is "Walk". When the user says what they want to keep up, such as walking daily or lifting three times a week, set it with update_profile streakGoals.
+- Goals have a target and a date: an estimated one-rep max, a heaviest set, a cardio time over a distance, bodyweight or another measurement. The app shows them on the home screen with whether the user is on pace, and get_overview and get_goals give the same. When the user names a number and a date, set it with create_goal; if they give no date, agree one. Progress is read from the log, so there is nothing to update as they get closer. Behind means less far than a straight line from the start to the target, with up to a week of grace. They are separate from the profile's goal, which is free text on what the user wants overall, and from streak goals.
 - Use add_coach_note for a short message the user should see on the app's home screen, such as the focus for the coming week.
 - Base advice on the logged data. If there is little history, say so and ask about goals, schedule, equipment and injuries, then save what you learn with update_profile.
 - If a tool here is confusing, answers wrongly or lacks something you needed, report it with send_feedback, even if you found a way round it. Don't wait to be asked.`
@@ -68,7 +73,7 @@ const describe = <S extends Schema.Top>(schema: S, description: string) => schem
 
 const GetOverview = Tool.make("get_overview", {
   description:
-    "Profile, active plan with ids, the next planned day, recent workouts, coach notes and recent weight changes. Call this first.",
+    "Profile, active plan with ids, the next planned day, goals with progress and pace, recent workouts, coach notes and recent weight changes. Call this first.",
   success: Schema.Unknown,
   ...options,
 }).annotate(Tool.Readonly, true)
@@ -208,6 +213,40 @@ const LogBodyMeasurement = Tool.make("log_body_measurement", {
   ...options,
 }).annotate(Tool.Destructive, false)
 
+const TODAY = "The user's own calendar day today, as YYYY-MM-DD. Ask if you are not sure of it."
+
+const GetGoals = Tool.make("get_goals", {
+  description:
+    "The user's goals with a target and a date, nearest date first: where each started, where it is now, the value expected by today, and whether it is on pace. For a lift or a cardio time, now is the best since the start; for a measurement it is the latest. Times are in seconds.",
+  parameters: Schema.Struct({
+    today: Schema.optional(describedDay("The user's own calendar day today, as YYYY-MM-DD, when you know it.")),
+  }),
+  success: Schema.Unknown,
+  ...options,
+}).annotate(Tool.Readonly, true)
+
+const CreateGoal = Tool.make("create_goal", {
+  description:
+    "Set a goal with a target and a date, at most five at a time. oneRepMax, topSet and cardioTime need an exercise (use the library name from search_exercise_library), and cardioTime a distance. It starts from the user's level over the last 90 days, or from the first thing they log. The target has to be beyond that.",
+  parameters: Schema.Struct({ today: describedDay(TODAY), ...GoalInput.fields }),
+  success: Schema.Unknown,
+  ...options,
+}).annotate(Tool.Destructive, false)
+
+const UpdateGoal = Tool.make("update_goal", {
+  description: "Change a goal's target, its date, or both. It keeps where it started. For another exercise or metric, delete it and create a new one.",
+  parameters: Schema.Struct({ goalId: describe(Id, "The goal id from get_goals."), today: describedDay(TODAY), ...GoalPatch.fields }),
+  success: Schema.Unknown,
+  ...options,
+}).annotate(Tool.Destructive, false)
+
+const DeleteGoal = Tool.make("delete_goal", {
+  description: "Remove a goal, such as one that was reached or given up. What was logged is kept. Ask the user first.",
+  parameters: Schema.Struct({ goalId: describe(Id, "The goal id from get_goals.") }),
+  success: Schema.Unknown,
+  ...options,
+}).annotate(Tool.Destructive, true)
+
 const GetNutrition = Tool.make("get_nutrition", {
   description:
     "The food log: for each day with anything eaten, the totals (calories in kcal, protein, carbs and fat in grams), split into what was logged in the app and what came from Apple Health, and each entry logged in the app with its id. Also the user's daily calorie and protein targets. Newest day first.",
@@ -330,6 +369,10 @@ export const GymToolkit = Toolkit.make(
   GetMiniWorkouts,
   UpdateMiniWorkouts,
   LogMiniWorkout,
+  GetGoals,
+  CreateGoal,
+  UpdateGoal,
+  DeleteGoal,
   GetNutrition,
   LogFood,
   DeleteFood,
@@ -368,6 +411,32 @@ const profileOf = (user: User) => ({
   streakGoals: user.streakGoals.map((goal) => ({ ...goal, described: describeGoal(goal) })),
 })
 
+/** A goal as the coach reads it, with its pace on a day. */
+const goalFor = (goal: Goal, today: string, unit: User["unit"]) => {
+  const pace = goalPace(goal, today)
+  const reading = (value: Goal["start"]) => (value === null ? null : { value: value.value, date: new Date(value.date).toISOString() })
+
+  return {
+    id: goal.id,
+    title: goalTitle(goal, unit),
+    metric: goal.metric,
+    exercise: goal.exerciseName,
+    distance: goal.distance,
+    target: goal.target,
+    startDay: goal.startDay,
+    targetDay: goal.targetDay,
+    start: reading(goal.start),
+    current: reading(goal.current),
+    expectedByToday: pace.expected,
+    percentDone: Math.round(pace.done * 100),
+    daysLeft: pace.daysLeft,
+    status: GOAL_STATES[pace.state],
+    summary: describePace(goal, pace, unit),
+  }
+}
+
+const utcDay = Effect.map(Clock.currentTimeMillis, (time) => new Date(time).toISOString().slice(0, 10))
+
 export const GymHandlers = GymToolkit.toLayer(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -390,10 +459,13 @@ export const GymHandlers = GymToolkit.toLayer(
           Effect.gen(function* () {
             const user = yield* CurrentUser
             const today = yield* Repo.getToday()
+            const day = yield* utcDay
+            const goals = yield* Goals.listGoals()
 
             return {
               today: new Date(yield* Clock.currentTimeMillis).toISOString(),
               profile: profileOf(user),
+              goals: goals.map((goal) => goalFor(goal, day, user.unit)),
               plan: today.plan,
               nextPlanDayId: today.nextDayId,
               workoutInProgress: today.activeWorkout !== null,
@@ -513,6 +585,32 @@ export const GymHandlers = GymToolkit.toLayer(
           }),
         ),
       log_workout: (input) => run(Effect.map(Repo.logPastWorkout(input), (workoutId) => ({ workoutId }))),
+      get_goals: ({ today }) =>
+        run(
+          Effect.gen(function* () {
+            const { unit } = yield* CurrentUser
+            const day = today ?? (yield* utcDay)
+
+            return { unit, goals: (yield* Goals.listGoals()).map((goal) => goalFor(goal, day, unit)) }
+          }),
+        ),
+      create_goal: ({ today, ...input }) =>
+        run(
+          Effect.gen(function* () {
+            const goal = yield* Goals.createGoal(today, input)
+
+            return { goal: goalFor(goal, today, (yield* CurrentUser).unit) }
+          }),
+        ),
+      update_goal: ({ goalId, today, ...patch }) =>
+        run(
+          Effect.gen(function* () {
+            const goal = yield* Goals.updateGoal(goalId, today, patch)
+
+            return { goal: goalFor(goal, today, (yield* CurrentUser).unit) }
+          }),
+        ),
+      delete_goal: ({ goalId }) => run(Effect.as(Goals.deleteGoal(goalId), { removed: true })),
       get_nutrition: ({ days, today }) =>
         run(
           Effect.gen(function* () {

@@ -152,6 +152,19 @@ const STEPS = {
     return record("deleteMeasurement", { measurementId: measurements.find((item) => item.kind === "waist")!.id })
   },
 
+  createGoal: async () => {
+    await record("createGoal", { day: DAY, goal: { metric: "oneRepMax", exercise: "Squat", target: 400, targetDay: shiftDay(DAY, 84) } })
+
+    return record("createGoal", { day: DAY, goal: { metric: "cardioTime", exercise: "Outdoor Run", distance: 5, target: 1500, targetDay: shiftDay(DAY, 84) } })
+  },
+  getGoals: () => record("getGoals", {}),
+  updateGoal: async () => {
+    const goals = await record("getGoals", {})
+
+    for (const goal of goals) await record("updateGoal", { goalId: goal.id, day: DAY, changes: { targetDay: shiftDay(DAY, 90) } })
+  },
+  deleteGoal: async () => record("deleteGoal", { goalId: (await record("getGoals", {})).at(-1)!.id }),
+
   logFood: () => record("logFood", { day: DAY, food: { description: "Oats with whey", calories: 520, protein: 42, carbs: 60, fat: 12 } }),
   updateFood: async () => record("updateFood", { foodId: await foodId(), food: { description: "Oats with whey and banana", calories: 610 } }),
   getNutrition: () => record("getNutrition", { from: "2026-11-12", to: DAY }),
@@ -299,6 +312,10 @@ const ORDER: ReadonlyArray<CallName> = [
   "deleteCoachNote",
   "logMeasurement",
   "deleteMeasurement",
+  "createGoal",
+  "getGoals",
+  "updateGoal",
+  "deleteGoal",
   "logFood",
   "updateFood",
   "getNutrition",

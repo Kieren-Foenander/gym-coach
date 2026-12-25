@@ -18,6 +18,8 @@ import { AddToPlanSheet } from "@/features/exercises/AddToPlanSheet"
 import { LibraryExerciseScreen, OwnExerciseScreen } from "@/features/exercises/ExerciseDetailScreen"
 import { ExercisesScreen } from "@/features/exercises/ExercisesScreen"
 import { MuscleGroupScreen } from "@/features/exercises/MuscleGroupScreen"
+import { GoalSheet } from "@/features/goals/GoalSheet"
+import { GoalsScreen } from "@/features/goals/GoalsScreen"
 import { MinisScreen } from "@/features/minis/MinisScreen"
 import { NutritionScreen } from "@/features/nutrition/NutritionScreen"
 import { HistoryScreen } from "@/features/history/HistoryScreen"
@@ -50,6 +52,7 @@ export type AppStackParams = {
   readonly Nutrition: undefined
   /** Mini workouts, with the nudge to answer when one was opened. */
   readonly Minis: { readonly nudgeId?: number }
+  readonly Goals: undefined
   readonly SettingsProfile: undefined
   readonly SettingsStreaks: undefined
   readonly SettingsCoach: undefined
@@ -59,6 +62,8 @@ export type AppStackParams = {
   readonly LibraryExercise: { readonly slug: string }
   readonly OwnExercise: { readonly exerciseId: number }
   // sheets
+  /** Changes a goal, or sets a new one without an id. */
+  readonly EditGoal: { readonly goalId?: number }
   readonly EditPlanExercise: { readonly planExerciseId: number }
   readonly AddPlanExercise: { readonly planDayId: number }
   readonly AddPlanDay: undefined
@@ -184,6 +189,7 @@ export function Navigation() {
             <AppStack.Screen name="Calendar" component={CalendarScreen} />
             <AppStack.Screen name="Nutrition" component={NutritionScreen} />
             <AppStack.Screen name="Minis" component={MinisScreen} />
+            <AppStack.Screen name="Goals" component={GoalsScreen} />
             <AppStack.Screen name="SettingsProfile" component={ProfileScreen} />
             <AppStack.Screen name="SettingsStreaks" component={StreakGoalsScreen} />
             <AppStack.Screen name="SettingsCoach" component={CoachScreen} />
@@ -192,6 +198,7 @@ export function Navigation() {
             <AppStack.Screen name="LibraryExercise" component={LibraryExerciseScreen} />
             <AppStack.Screen name="OwnExercise" component={OwnExerciseScreen} />
             <AppStack.Group screenOptions={SHEET}>
+              <AppStack.Screen name="EditGoal" component={GoalSheet} />
               <AppStack.Screen name="EditPlanExercise" component={EditPlanExerciseSheet} />
               <AppStack.Screen name="AddPlanExercise" component={AddPlanExerciseSheet} />
               <AppStack.Screen name="AddPlanDay" component={AddPlanDaySheet} />

@@ -6,6 +6,8 @@ import {
   Direction,
   ExercisePrescription,
   FoodInput,
+  GoalInput,
+  GoalPatch,
   HealthImport,
   Id,
   MeasurementInput,
@@ -80,6 +82,13 @@ export const CallInputs = {
   // body
   logMeasurement: MeasurementInput,
   deleteMeasurement: Schema.Struct({ measurementId: Id }),
+
+  // goals
+  getGoals: Nothing,
+  /** `day` is the device's today, which the goal's pace is counted from. */
+  createGoal: Schema.Struct({ day: Day, goal: GoalInput }),
+  updateGoal: Schema.Struct({ goalId: Id, day: Day, changes: GoalPatch }),
+  deleteGoal: Schema.Struct({ goalId: Id }),
 
   // food
   /** The food log from one day to another, both included, with each day's totals. */
