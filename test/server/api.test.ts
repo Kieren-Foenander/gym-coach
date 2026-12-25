@@ -234,6 +234,50 @@ describe("training", () => {
   })
 })
 
+describe("the next plan day", () => {
+  it("follows the last plan day done, however many other workouts came after it", async () => {
+    const me = await server.signUp()
+
+    for (const name of ["Day A", "Day B", "Day C"]) {
+      await me.call("addPlanDay", { name })
+      const day = (await me.call("getPlan", {}))!.days.at(-1)!
+
+      await me.call("addPlanExercise", { planDayId: day.id, exercise: { exercise: "Squat", sets: 1, repMin: 5, repMax: 8 } })
+    }
+
+    const [dayA, dayB, dayC] = (await me.call("getPlan", {}))!.days
+    const nextDayId = async () => (await me.call("getToday", {})).today.nextDayId
+
+    expect(await nextDayId()).toBe(dayA!.id)
+
+    const workoutId = await me.call("startWorkout", { planDayId: dayB!.id })
+    const { exerciseId } = (await me.call("getWorkout", { workoutId })).exercises[0]!
+
+    await me.call("logSet", { workoutId, exerciseId, set: { weight: 60, reps: 6 } })
+    await me.call("finishWorkout", { workoutId })
+
+    expect(await nextDayId()).toBe(dayC!.id)
+
+    // Six walks from Apple Health, all after it: more than the five workouts Today lists.
+    const { startedAt } = (await me.call("getWorkout", { workoutId })).workout
+
+    await me.call("importHealth", {
+      workouts: Array.from({ length: 6 }, (_, index) => ({
+        healthId: `walk-${index}`,
+        activity: 52,
+        indoor: false,
+        startedAt: startedAt + (index + 1) * 3_600_000,
+        endedAt: startedAt + (index + 1) * 3_600_000 + 1_800_000,
+        durationSeconds: 1800,
+        distanceMeters: 2500,
+      })),
+    })
+
+    expect((await me.call("getToday", {})).today.recentWorkouts.every((workout) => workout.planDayId === null)).toBe(true)
+    expect(await nextDayId()).toBe(dayC!.id)
+  })
+})
+
 describe("food and Health", () => {
   it("adds a day's food up against the targets", async () => {
     const me = await server.signUp()
