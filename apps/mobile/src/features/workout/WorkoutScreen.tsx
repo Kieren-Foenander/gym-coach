@@ -2,6 +2,9 @@ import { useKeepAwake } from "expo-keep-awake"
 import { useState } from "react"
 import { Alert, View } from "react-native"
 import { exerciseStates, skippedSetCount, type FocusExercise } from "~/domain/focus"
+import { plannedSetsDone, type SetType } from "~/domain/sets"
+import { describeSuperset, restAfterLogging } from "~/domain/supersets"
+import { testIds } from "~/domain/test-ids"
 import type { Unit } from "~/domain/units"
 import { formatClock } from "~/format"
 import type { WorkoutDetail } from "~/server/repo"
@@ -17,13 +20,17 @@ import type { AppScreenProps } from "@/navigation"
 import { ExerciseCard } from "./ExerciseCard"
 import { FinishedWorkout } from "./FinishedWorkout"
 import { RestBar, useRestSpace } from "./RestBar"
-import { clearRest } from "./rest-timer"
+import { clearRest, startRest } from "./rest-timer"
 
 const focusOf = (exercise: ShownExercise): FocusExercise => ({
   planned: exercise.target?.sets ?? 0,
-  logged: exercise.sets.length,
+  logged: plannedSetsDone(exercise.sets),
   latest: exercise.sets.reduce<number | null>((latest, set) => Math.max(latest ?? 0, set.order), null),
+  superset: exercise.target?.superset,
 })
+
+/** The rest for an exercise the plan does not set one for. */
+const DEFAULT_REST_SECONDS = 120
 
 export function WorkoutScreen({ navigation, route }: AppScreenProps<"Workout">) {
   const user = useUser()
@@ -68,12 +75,23 @@ function ActiveWorkout({ detail, unit, onLeave, onAdd }: ActiveWorkoutProps) {
   const prescribed = shown.exercises.reduce((total, exercise) => total + (exercise.target?.sets ?? 0), 0)
 
   const completed = shown.exercises.reduce(
-    (total, exercise) => total + Math.min(exercise.sets.length, exercise.target?.sets ?? 0),
+    (total, exercise) => total + Math.min(plannedSetsDone(exercise.sets), exercise.target?.sets ?? 0),
     0,
   )
 
   const focus = shown.exercises.map(focusOf)
   const states = exerciseStates(focus)
+  const named = shown.exercises.map((exercise) => ({ name: exercise.exerciseName, superset: exercise.target?.superset }))
+
+  /** Starts the rest after a set, or ends the last one when the next exercise of a superset comes straight away. */
+  const restAfter = (index: number, type: SetType) => {
+    const resting = focus.map((item, at) => ({ ...item, restSeconds: shown.exercises[at]?.target?.restSeconds ?? DEFAULT_REST_SECONDS }))
+    const seconds = restAfterLogging(resting, index, type)
+
+    if (seconds > 0) startRest(seconds, shown.exercises[index]?.exerciseName ?? "")
+    else clearRest()
+  }
+
   const skippedSets = skippedSetCount(focus)
 
   const finish = () =>
@@ -126,7 +144,7 @@ function ActiveWorkout({ detail, unit, onLeave, onAdd }: ActiveWorkoutProps) {
             {waiting > 0 ? ` · ${waiting} to send` : ""}
           </Text>
         </View>
-        <Button variant={loggedAnything ? "primary" : "secondary"} disabled={pending} onPress={finish}>
+        <Button variant={loggedAnything ? "primary" : "secondary"} disabled={pending} testID={testIds.workout.finish} onPress={finish}>
           {loggedAnything ? "Finish" : "Cancel"}
         </Button>
       </View>
@@ -163,10 +181,12 @@ function ActiveWorkout({ detail, unit, onLeave, onAdd }: ActiveWorkoutProps) {
             state={states[index] ?? "todo"}
             unit={unit}
             workoutId={workoutId}
+            superset={describeSuperset(named, index)}
+            onLogged={(type) => restAfter(index, type)}
           />
         ))}
         {shown.exercises.length === 0 ? <Empty>Nothing here yet. Add the first exercise you are going to do.</Empty> : null}
-        <Button variant={shown.exercises.length === 0 ? "primary" : "secondary"} onPress={onAdd}>
+        <Button variant={shown.exercises.length === 0 ? "primary" : "secondary"} testID={testIds.workout.addExercise} onPress={onAdd}>
           Add exercise
         </Button>
         {loggedAnything ? (

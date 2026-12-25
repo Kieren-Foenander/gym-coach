@@ -244,6 +244,7 @@ export function Sheet({ title, onClose, children }: SheetProps) {
           <button
             type="button"
             aria-label="Close"
+            data-testid={testIds.sheet.close}
             onClick={onClose}
             className="flex size-11 shrink-0 items-center justify-center rounded-full bg-raised text-muted"
           >
