@@ -24,7 +24,7 @@ import { EXERCISE_STATES, exerciseStates, skippedSetCount, type ExerciseState, t
 import { BAR_WEIGHTS, loadKindFor, platesPerSide, WARMUP_LOGGING, warmupFor, type LoadKind } from "~/domain/loading"
 import { draftAfterLogging, draftOf, draftWithType, nextSetDraft, workingWeight, type SetDraft } from "~/domain/set-draft"
 import { plannedSetsDone, SET_TYPE_INFO, SET_TYPES, setMarks, setTypeOf, totalsOf, type SetType } from "~/domain/sets"
-import { describeSuperset, restAfterLogging } from "~/domain/supersets"
+import { describeSuperset, trackTaps, type TappedSet } from "~/domain/supersets"
 import { REST_STEP_SECONDS, restElapsed } from "~/domain/rest"
 import { distanceUnit, type SetInput, type Unit } from "~/domain/schema"
 import { formatClock, formatCompact, formatDay, formatPrescription, formatReps, formatSet, formatTypedSet, formatWeight } from "~/format"
@@ -107,10 +107,24 @@ function ActiveWorkout({ detail, unit }: WorkoutViewProps) {
   const states = exerciseStates(focus)
   const named = detail.exercises.map((exercise) => ({ name: exercise.exerciseName, superset: exercise.target?.superset }))
 
+  const [tapped] = useState(trackTaps)
+
+  const tapSet = (index: number, type: SetType) =>
+    tapped(
+      focus.map((item, at) => ({
+        ...item,
+        name: detail.exercises[at]!.exerciseName,
+        restSeconds: detail.exercises[at]!.target?.restSeconds ?? DEFAULT_REST_SECONDS,
+      })),
+      index,
+      type,
+    )
+
   /** Starts the rest after a set, or ends the last one when the next exercise of a superset comes straight away. */
-  const restAfter = (index: number, type: SetType) => {
-    const resting = focus.map((item, at) => ({ ...item, restSeconds: detail.exercises[at]?.target?.restSeconds ?? DEFAULT_REST_SECONDS }))
-    const seconds = restAfterLogging(resting, index, type)
+  const restAfter = (set: TappedSet) => {
+    const seconds = set.saved()
+
+    if (seconds === null) return
 
     if (seconds > 0) startRest(workoutId, seconds)
     else clearRest()
@@ -215,7 +229,8 @@ function ActiveWorkout({ detail, unit }: WorkoutViewProps) {
             workoutId={workoutId}
             taken={taken}
             superset={describeSuperset(named, index)}
-            onLogged={(type) => restAfter(index, type)}
+            onTap={(type) => tapSet(index, type)}
+            onLogged={restAfter}
           />
         ))}
         {detail.exercises.length === 0 ? (
@@ -286,7 +301,9 @@ interface ExerciseCardProps {
   readonly taken: ReadonlyArray<string>
   /** Its superset and what comes after its set, when it is in one. */
   readonly superset: string | null
-  readonly onLogged: (type: SetType) => void
+  /** Called as a set is tapped, before it is saved. */
+  readonly onTap: (type: SetType) => TappedSet
+  readonly onLogged: (set: TappedSet) => void
 }
 
 interface RestTimerProps {
@@ -387,7 +404,7 @@ function RestTimer({ left, elapsed, minimised, onMinimise, onExpand, sound, onTo
   )
 }
 
-function ExerciseCard({ exercise, position, state, unit, workoutId, taken, superset, onLogged }: ExerciseCardProps) {
+function ExerciseCard({ exercise, position, state, unit, workoutId, taken, superset, onTap, onLogged }: ExerciseCardProps) {
   const { act, pending, error } = useAction()
   const { target, sets, previous } = exercise
   const prescribed = target?.sets ?? 0
@@ -470,13 +487,15 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, super
     // Audio has to be woken inside the tap itself, before the request goes out.
     primeRestAlert()
 
+    const tap = onTap(draft.type)
+
     void act(async () => {
       await logSet({ data: { workoutId, exerciseId: exercise.exerciseId, set } })
       setAddingExtra(false)
       setDraft((before) => draftAfterLogging(before, exercise))
       setNoteOpen(false)
-      onLogged(draft.type)
-    })
+      onLogged(tap)
+    }).then(tap.settled)
   }
 
   const save = (setId: number) => {
