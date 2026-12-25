@@ -1,5 +1,7 @@
 import { slugFor } from "./catalog"
+import type { GoalDirection, GoalMetric } from "./goals"
 import type { MiniUnit } from "./minis"
+import type { SetType } from "./sets"
 import type { SettingsPage } from "./settings"
 import { normaliseGoal, type DayMark, type Frequency, type Ring, type StreakActivity, type StreakGoal } from "./streaks"
 
@@ -80,6 +82,8 @@ export const testIds = {
     /** Start a plan day other than the next one, keyed by its name. */
     startDay: (name: string) => `today.start-day:${slugFor(name)}`,
     startOpenWorkout: "today.start-open-workout",
+    /** The goals card, which opens the goals screen. */
+    goalCard: "today.goal-card",
     /** The mini workouts card, which opens the mini workouts screen. */
     miniCard: "today.mini-card",
     /** One target on the card, keyed by its exercise; `data-value` is what is done today. */
@@ -89,6 +93,26 @@ export const testIds = {
   dayRings: {
     /** One goal's ring, keyed by the ring (src/domain/streaks.ts RINGS). */
     ring: keyed<Ring>("day-rings.ring"),
+  },
+  goals: {
+    /** Back to where the screen was opened from, in the native app. */
+    back: "goals.back",
+    /** One goal's progress, keyed by its id: `data-state` is how it is going (GOAL_STATES) and `data-value` where it is now. */
+    goal: keyed<number>("goals.goal"),
+    /** Opens a goal to change it, keyed by its id. */
+    edit: keyed<number>("goals.edit"),
+    add: "goals.add",
+    /** What a new goal is about; picked or not in `data-state`. */
+    metric: (metric: GoalMetric) => `goals.metric:${slugFor(metric)}`,
+    /** Which way a measurement should go; picked or not in `data-state`. */
+    direction: (direction: GoalDirection) => `goals.direction:${direction}` as const,
+    distance: "goals.distance",
+    target: "goals.target",
+    targetDay: "goals.target-day",
+    /** Sets the date this many weeks from today. */
+    weeks: keyed<number>("goals.weeks"),
+    save: "goals.save",
+    remove: "goals.remove",
   },
   minis: {
     /** Back to where the screen was opened from, in the native app. */
@@ -143,6 +167,13 @@ export const testIds = {
   },
   plan: {
     template: keyed<string>("plan.template"),
+    /** One planned exercise, keyed by the exercise. Opens its form. */
+    exercise: (name: string) => `plan.exercise:${slugFor(name)}`,
+    /** Inside a planned exercise: the superset it is in; `data-value` is the superset's number. */
+    superset: "plan.superset",
+    /** In an exercise's form: whether it is in a superset with the one before it, in `data-state` (TOGGLE_STATES). */
+    supersetSwitch: "plan.superset-switch",
+    saveExercise: "plan.save-exercise",
   },
   history: {
     /** How many workouts the history holds in all; `data-value` is the count. */
@@ -163,6 +194,8 @@ export const testIds = {
     exercise: (name: string) => `workout.exercise:${slugFor(name)}`,
     /** The exercise's name in its card, which opens the exercise's page. */
     exerciseName: "workout.exercise-name",
+    /** The superset an exercise is in; `data-value` is the superset's number. */
+    superset: "workout.superset",
     addExercise: "workout.add-exercise",
     weight: "workout.weight",
     /** A cardio exercise's time and distance, in place of weight and reps. */
@@ -170,10 +203,18 @@ export const testIds = {
     distance: "workout.distance",
     reps: "workout.reps",
     logSet: "workout.log-set",
-    /** A logged set inside an exercise's card, keyed by its number. */
+    /** What kind of set is being logged or changed, keyed by the type; picked or not in `data-state`. */
+    setType: keyed<SetType>("workout.set-type"),
+    /** Opens the warm-up guide from an exercise's card. */
+    openLoadingGuide: "workout.open-loading-guide",
+    /** The warm-up guide. `data-value` is the weight it builds up to. */
+    loadingGuide: "workout.loading-guide",
+    /** A logged set inside an exercise's card, keyed by its place among them, warm-ups included. Its `data-state` is its type. */
     set: keyed<number>("workout.set"),
     /** Inside a logged set: change its weight, reps or note. */
     editSet: "workout.edit-set",
+    /** Inside a logged set: take it out of the workout. */
+    removeSet: "workout.remove-set",
     saveSet: "workout.save-set",
     cancelEdit: "workout.cancel-edit",
     /** Opens the note field for the set about to be logged or being changed. */
@@ -229,6 +270,10 @@ export const testIds = {
     search: "exercise-picker.search",
     /** An exercise to pick, keyed by the exercise. */
     option: (name: string) => `exercise-picker.option:${slugFor(name)}`,
+  },
+  sheet: {
+    /** The cross at the top of a sheet, on the web. */
+    close: "sheet.close",
   },
   stepper: {
     input: "stepper.input",

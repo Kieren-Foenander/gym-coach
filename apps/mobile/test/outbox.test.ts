@@ -24,6 +24,7 @@ const set = (id: number, exerciseId: number, setNumber: number): WorkoutSet => (
   durationSeconds: null,
   distance: null,
   note: "",
+  type: "working",
 })
 
 const detail: WorkoutDetail = {
@@ -55,6 +56,27 @@ const changed = (key: string, setId: number, weight: number): UpdateSetOp => ({
 
 const setsOf = (ops: ReadonlyArray<PendingOp>, exerciseId: number) =>
   withPending(detail, ops).exercises.find((exercise) => exercise.exerciseId === exerciseId)?.sets ?? []
+
+describe("set types", () => {
+  it("shows a waiting set with its type, and one queued before types existed as a working set", () => {
+    const warmup: LogSetOp = { ...logged("a", 10), set: { weight: 20, reps: 10, type: "warmup" } }
+
+    expect(setsOf([warmup, logged("b", 10)], 10).map((item) => item.type)).toEqual(["working", "warmup", "working"])
+  })
+
+  it("keeps the type of a set changed without naming one", () => {
+    const withWarmup: WorkoutDetail = {
+      ...detail,
+      exercises: detail.exercises.map((exercise) => ({ ...exercise, sets: exercise.sets.map((item) => ({ ...item, type: "warmup" as const })) })),
+    }
+
+    const change = changed("c", 100, 30)
+
+    expect(withPending(withWarmup, [change]).exercises[0]!.sets[0]).toMatchObject({ weight: 30, type: "warmup" })
+    expect(withChangedSet(withWarmup, change).exercises[0]!.sets[0]).toMatchObject({ weight: 30, type: "warmup" })
+    expect(withChangedSet(withWarmup, { ...change, set: { ...change.set, type: "drop" } }).exercises[0]!.sets[0]!.type).toBe("drop")
+  })
+})
 
 describe("withPending", () => {
   it("leaves the workout as it is when nothing is waiting", () => {

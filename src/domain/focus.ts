@@ -10,6 +10,8 @@ export interface FocusExercise {
   readonly logged: number
   /** When the latest of those sets was logged, as any number that grows with time (a set id will do). Null with none. */
   readonly latest: number | null
+  /** The superset it belongs to (src/domain/supersets.ts), if it does. */
+  readonly superset?: number | null | undefined
 }
 
 export interface WorkoutFocus {
@@ -25,6 +27,9 @@ const isDone = (exercise: FocusExercise) => exercise.planned > 0 && exercise.log
  * Logging a set on another exercise moves the workout on: an exercise left part-way counts as
  * skipped, and the one after the exercise logged most recently comes next. Its sets can still be
  * logged later, which takes it off the skipped list.
+ *
+ * In a superset the exercises take turns: the one with the fewest sets done is next, and none of them
+ * counts as skipped while the superset is the one being done.
  */
 export const workoutFocus = (exercises: ReadonlyArray<FocusExercise>): WorkoutFocus => {
   let last: number | null = null
@@ -35,10 +40,12 @@ export const workoutFocus = (exercises: ReadonlyArray<FocusExercise>): WorkoutFo
     if (exercise.latest !== null && (best === null || exercise.latest > best)) last = index
   })
 
+  const group = last === null ? null : (exercises[last]!.superset ?? null)
+  const together = (index: number) => index === last || (group !== null && exercises[index]!.superset === group)
   const skipped = new Set<number>()
 
   exercises.forEach((exercise, index) => {
-    if (index !== last && exercise.planned > 0 && exercise.logged > 0 && !isDone(exercise)) skipped.add(index)
+    if (!together(index) && exercise.planned > 0 && exercise.logged > 0 && !isDone(exercise)) skipped.add(index)
   })
 
   const open = (index: number) => {
@@ -48,6 +55,14 @@ export const workoutFocus = (exercises: ReadonlyArray<FocusExercise>): WorkoutFo
   }
 
   const indexes = exercises.map((_, index) => index)
+
+  if (group !== null) {
+    const turns = indexes.filter((index) => together(index) && !isDone(exercises[index]!))
+    const fewest = Math.min(...turns.map((index) => exercises[index]!.logged))
+    const turn = turns.find((index) => exercises[index]!.logged === fewest)
+
+    if (turn !== undefined) return { current: turn, skipped }
+  }
 
   // The exercise being logged stays current until its prescription is done. An added one has none, so it stays.
   if (last !== null && !isDone(exercises[last]!)) return { current: last, skipped }

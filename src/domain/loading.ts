@@ -37,6 +37,9 @@ export const platesPerSide = (total: number, bar: number, unit: Unit): PlateLoad
   return { perSide, leftover: Math.round(Math.max(0, remaining) * 2 * 100) / 100 }
 }
 
+/** What to do with the suggested warm-up sets once done. Shown under them in both clients. */
+export const WARMUP_LOGGING = "Log the ones you do as Warm-up: they stay out of your totals and progress."
+
 export interface WarmupSet {
   readonly weight: number
   readonly reps: number

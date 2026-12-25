@@ -1,6 +1,8 @@
 import * as Haptics from "expo-haptics"
 import type { ReactNode } from "react"
 import { Pressable, ScrollView, TextInput as NativeTextInput, View, type TextInputProps } from "react-native"
+import { SET_TYPE_INFO, SET_TYPES, type SetType } from "~/domain/sets"
+import { testIds } from "~/domain/test-ids"
 import { CloseIcon, SearchIcon } from "@/components/icons"
 import { cn } from "@/lib/cn"
 import { colors } from "@/theme"
@@ -167,12 +169,15 @@ interface ChipProps {
   readonly label: string
   readonly selected: boolean
   readonly onPress: () => void
+  /** From src/domain/test-ids.ts. */
+  readonly testID?: string
 }
 
 /** One choice in a row of filters. */
-export function Chip({ label, selected, onPress }: ChipProps) {
+export function Chip({ label, selected, onPress, testID }: ChipProps) {
   return (
     <Pressable
+      testID={testID}
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}
@@ -227,6 +232,31 @@ export function EffortPicker({ value, onChange }: EffortPickerProps) {
           </Pressable>
         ))}
       </View>
+    </View>
+  )
+}
+
+interface SetTypePickerProps {
+  readonly value: SetType
+  readonly onChange: (type: SetType) => void
+}
+
+/** What kind of set this is. Only a warm-up is left out of the totals and progress. */
+export function SetTypePicker({ value, onChange }: SetTypePickerProps) {
+  return (
+    <View accessibilityLabel="Kind of set" className="flex-row gap-1 rounded-2xl bg-ink p-1">
+      {SET_TYPES.map((type) => (
+        <Pressable
+          key={type}
+          testID={testIds.workout.setType(type)}
+          accessibilityRole="button"
+          accessibilityState={{ selected: value === type }}
+          onPress={() => onChange(type)}
+          className={cn("min-h-11 flex-1 items-center justify-center rounded-xl", value === type && "bg-raised")}
+        >
+          <Text className={cn("text-sm font-semibold", value === type ? "text-chalk" : "text-faint")}>{SET_TYPE_INFO[type].label}</Text>
+        </Pressable>
+      ))}
     </View>
   )
 }

@@ -1,5 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronIcon, FlameIcon } from "~/components/icons"
+import { GoalCard } from "~/components/goals"
 import { MiniCard } from "~/components/minis"
 import { NutritionCard } from "~/components/nutrition"
 import { DayRings } from "~/components/rings"
@@ -8,20 +9,21 @@ import { Button, buttonClass, Card, cardClass, ErrorNote, PageTitle, SectionTitl
 import { localDay } from "~/domain/health"
 import { daysAround } from "~/domain/days"
 import { dayState, testIds } from "~/domain/test-ids"
+import { supersetName } from "~/domain/supersets"
 import { startOfWeek } from "~/domain/week"
 import { activeGoals, describeGoalStreak, MARK_WORDS, summariseWeek, type StreakGoal, type WeekSession } from "~/domain/streaks"
 import { isCardio } from "~/domain/catalog"
 import { estimateMinutes, formatCompact, formatDay, formatPrescription, formatReps, formatWeight } from "~/format"
-import { deleteCoachNote, getMinis, getNutrition, getToday, startOpenWorkout, startWorkout } from "~/functions/api"
+import { deleteCoachNote, getGoals, getMinis, getNutrition, getToday, startOpenWorkout, startWorkout } from "~/functions/api"
 import type { Adjustment } from "~/server/repo"
 
 export const Route = createFileRoute("/_app/")({
   loader: async () => {
     // The days that may be today wherever the browser is; the screen picks its own.
     const around = daysAround(Date.now())
-    const [today, nutrition, minis] = await Promise.all([getToday(), getNutrition({ data: around }), getMinis({ data: around })])
+    const [today, goals, nutrition, minis] = await Promise.all([getToday(), getGoals(), getNutrition({ data: around }), getMinis({ data: around })])
 
-    return { ...today, nutrition, minis }
+    return { ...today, goals, nutrition, minis }
   },
   component: TodayPage,
 })
@@ -31,7 +33,7 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const
 const longDay = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" })
 
 function TodayPage() {
-  const { today, activity, nutrition, minis } = Route.useLoaderData()
+  const { today, activity, goals, nutrition, minis } = Route.useLoaderData()
   const { user } = Route.useRouteContext()
   const navigate = useNavigate()
   const now = useNow()
@@ -75,7 +77,12 @@ function TodayPage() {
             {nextDay.exercises.map((exercise, index) => (
               <li key={exercise.id} className="flex items-center gap-3 py-2.5">
                 <span className="display tabular w-5 shrink-0 text-lg text-faint">{index + 1}</span>
-                <span className="min-w-0 flex-1 truncate font-semibold">{exercise.exerciseName}</span>
+                <span className="min-w-0 flex-1">
+                  {exercise.superset === null ? null : (
+                    <span className="eyebrow block text-xs text-accent">{supersetName(exercise.superset)}</span>
+                  )}
+                  <span className="block truncate font-semibold">{exercise.exerciseName}</span>
+                </span>
                 {isCardio(exercise.exerciseName) ? (
                   <span className="tabular shrink-0 text-right text-sm text-muted">
                     {formatPrescription(exercise, user.unit)}
@@ -129,6 +136,8 @@ function TodayPage() {
           <p className="pt-2 text-sm text-faint">An open workout follows no plan. You add exercises as you go.</p>
         </>
       )}
+
+      <GoalCard goals={goals} today={now === null ? null : localDay(now)} unit={user.unit} />
 
       <MiniCard day={now === null ? undefined : minis.days.find((item) => item.day === localDay(now))} />
 

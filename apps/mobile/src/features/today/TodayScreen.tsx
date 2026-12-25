@@ -6,6 +6,8 @@ import { isCardio } from "~/domain/catalog"
 import { localDay } from "~/domain/health"
 import { miniRange, miniSessions } from "~/domain/minis"
 import { activeGoals, describeGoalStreak, MARK_WORDS, summariseWeek, type StreakGoal, type WeekSession } from "~/domain/streaks"
+import { supersetName } from "~/domain/supersets"
+import { testIds } from "~/domain/test-ids"
 import { estimateMinutes, formatCompact, formatDay, formatPrescription, formatReps, formatWeight } from "~/format"
 import type { Adjustment } from "~/server/repo"
 import { describeError } from "@/api/client"
@@ -13,6 +15,7 @@ import { call } from "@/api/session"
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronIcon, FlameIcon } from "@/components/icons"
 import { Button, Card, CARD_CLASS, Display, Divider, ErrorNote, Eyebrow, Loading, PageTitle, Screen, SectionTitle, Text } from "@/components/ui"
 import { useAction, useCall } from "@/data/calls"
+import { GoalCard } from "@/features/goals/GoalCard"
 import { RecoveryCard } from "@/features/health/RecoveryCard"
 import { MiniCard } from "@/features/minis/MiniCard"
 import { NutritionCard } from "@/features/nutrition/NutritionCard"
@@ -82,9 +85,13 @@ export function TodayScreen() {
                 {index > 0 ? <Divider /> : null}
                 <View className="flex-row items-center gap-3 py-2.5">
                   <Display className="w-5 text-lg tabular-nums text-faint">{index + 1}</Display>
-                  <Text numberOfLines={1} className="flex-1 font-semibold">
-                    {exercise.exerciseName}
-                  </Text>
+                  <View className="flex-1">
+                    {/* Missing from a plan cached by a build from before supersets. */}
+                    {exercise.superset == null ? null : <Eyebrow className="text-xs text-accent">{supersetName(exercise.superset)}</Eyebrow>}
+                    <Text numberOfLines={1} className="font-semibold">
+                      {exercise.exerciseName}
+                    </Text>
+                  </View>
                   {isCardio(exercise.exerciseName) ? (
                     <Text className="text-right text-sm tabular-nums text-muted">{formatPrescription(exercise, user.unit)}</Text>
                   ) : (
@@ -121,13 +128,15 @@ export function TodayScreen() {
                 {day.name}
               </Button>
             ))}
-            <Button variant="outline" disabled={pending} onPress={() => start(null)}>
+            <Button variant="outline" disabled={pending} testID={testIds.today.startOpenWorkout} onPress={() => start(null)}>
               Open workout
             </Button>
           </View>
           <Text className="pt-2 text-sm text-faint">An open workout follows no plan. You add exercises as you go.</Text>
         </>
       )}
+
+      <GoalCard now={now} />
 
       <RecoveryCard now={now} />
 

@@ -1,3 +1,4 @@
+import { setTypeOf, type SetType } from "~/domain/sets"
 import type { CallInput } from "~/server/calls"
 import type { WorkoutDetail, WorkoutExercise, WorkoutSet } from "~/server/repo"
 
@@ -54,14 +55,15 @@ export interface ShownWorkout extends Omit<WorkoutDetail, "exercises"> {
   readonly exercises: ReadonlyArray<ShownExercise>
 }
 
-/** A set's values as the server would describe them. */
-const valuesOf = (values: SetValues) => ({
+/** A set's values as the server would describe them. A set queued before set types existed has none, and is logged or kept as `type`. */
+const valuesOf = (values: SetValues, type: SetType) => ({
   weight: values.weight,
   reps: values.reps,
   rpe: values.rpe ?? null,
   durationSeconds: values.durationSeconds ?? null,
   distance: values.distance ?? null,
   note: values.note?.trim() ?? "",
+  type: values.type ?? type,
 })
 
 const asSet = (op: LogSetOp, setNumber: number): WorkoutSet => ({
@@ -69,7 +71,7 @@ const asSet = (op: LogSetOp, setNumber: number): WorkoutSet => ({
   exerciseId: op.exerciseId,
   planExerciseId: null,
   setNumber,
-  ...valuesOf(op.set),
+  ...valuesOf(op.set, "working"),
 })
 
 /** The workout as the server last described it, with everything still waiting to be sent laid over it. */
@@ -88,7 +90,7 @@ export const withPending = (detail: WorkoutDetail, ops: ReadonlyArray<PendingOp>
 
         const change = changes.get(set.id)
 
-        const values = change ? { ...set, ...valuesOf(change) } : set
+        const values = change ? { ...set, ...valuesOf(change, setTypeOf(set)) } : set
 
         return [{ ...values, pendingKey: null, order: set.id }]
       })
@@ -127,7 +129,7 @@ export const withChangedSet = (detail: WorkoutDetail, op: UpdateSetOp): WorkoutD
   ...detail,
   exercises: detail.exercises.map((exercise) => ({
     ...exercise,
-    sets: exercise.sets.map((set) => (set.id === op.setId ? { ...set, ...valuesOf(op.set) } : set)),
+    sets: exercise.sets.map((set) => (set.id === op.setId ? { ...set, ...valuesOf(op.set, setTypeOf(set)) } : set)),
   })),
 })
 

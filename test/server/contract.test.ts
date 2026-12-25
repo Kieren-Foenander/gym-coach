@@ -79,8 +79,13 @@ const STEPS = {
 
     return record("addPlanExercise", { planDayId: day.id, exercise: { exercise: "Plank", sets: 3, repMin: 30, repMax: 60 } })
   },
-  updatePlanExercise: async () =>
-    record("updatePlanExercise", { planExerciseId: (await firstPlanExercise()).id, changes: { targetWeight: 60, notes: "Pause at the bottom" } }),
+  updatePlanExercise: async () => {
+    const second = (await plan()).days[0]!.exercises[1]!
+
+    await record("updatePlanExercise", { planExerciseId: second.id, changes: { supersetWithPrevious: true } })
+
+    return record("updatePlanExercise", { planExerciseId: (await firstPlanExercise()).id, changes: { targetWeight: 60, notes: "Pause at the bottom" } })
+  },
   movePlanExercise: async () => {
     const exercises = (await plan()).days[0]!.exercises
 
@@ -107,7 +112,7 @@ const STEPS = {
     return record("logSet", { workoutId, exerciseId: first.exerciseId, set: { weight: 60, reps: 7 }, clientKey: "contract-set-2" })
   },
   updateSet: async () =>
-    record("updateSet", { setId: await lastSetId(), set: { weight: 62.5, reps: 6, rpe: 9, note: "Grip slipped" } }),
+    record("updateSet", { setId: await lastSetId(), set: { weight: 62.5, reps: 6, rpe: 9, note: "Grip slipped", type: "failure" } }),
   setExerciseNote: async () =>
     record("setExerciseNote", { workoutId: await activeWorkoutId(), exerciseId: (await firstPlanExercise()).exerciseId, note: "Seat on 4" }),
   deleteSet: async () => record("deleteSet", { setId: await lastSetId() }),
@@ -146,6 +151,19 @@ const STEPS = {
 
     return record("deleteMeasurement", { measurementId: measurements.find((item) => item.kind === "waist")!.id })
   },
+
+  createGoal: async () => {
+    await record("createGoal", { day: DAY, goal: { metric: "oneRepMax", exercise: "Squat", target: 400, targetDay: shiftDay(DAY, 84) } })
+
+    return record("createGoal", { day: DAY, goal: { metric: "cardioTime", exercise: "Outdoor Run", distance: 5, target: 1500, targetDay: shiftDay(DAY, 84) } })
+  },
+  getGoals: () => record("getGoals", {}),
+  updateGoal: async () => {
+    const goals = await record("getGoals", {})
+
+    for (const goal of goals) await record("updateGoal", { goalId: goal.id, day: DAY, changes: { targetDay: shiftDay(DAY, 90) } })
+  },
+  deleteGoal: async () => record("deleteGoal", { goalId: (await record("getGoals", {})).at(-1)!.id }),
 
   logFood: () => record("logFood", { day: DAY, food: { description: "Oats with whey", calories: 520, protein: 42, carbs: 60, fat: 12 } }),
   updateFood: async () => record("updateFood", { foodId: await foodId(), food: { description: "Oats with whey and banana", calories: 610 } }),
@@ -294,6 +312,10 @@ const ORDER: ReadonlyArray<CallName> = [
   "deleteCoachNote",
   "logMeasurement",
   "deleteMeasurement",
+  "createGoal",
+  "getGoals",
+  "updateGoal",
+  "deleteGoal",
   "logFood",
   "updateFood",
   "getNutrition",

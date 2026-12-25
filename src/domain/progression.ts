@@ -1,3 +1,5 @@
+import { countsTowardPlan, type SetType } from "./sets"
+
 /**
  * Built-in progression rules ("double progression"). Pure, so the same logic
  * can be ported to a native app later.
@@ -6,6 +8,8 @@
  * - Every prescribed set reaches the top of the rep range at the target weight: add one increment.
  * - Half or more of the prescribed sets miss the bottom of the rep range, two sessions running: drop 10%.
  * - Anything else: hold.
+ *
+ * Only the sets the plan asks for are judged: warm-ups and drop sets are left out (src/domain/sets.ts).
  */
 
 export interface ProgressionTarget {
@@ -20,6 +24,7 @@ export interface ProgressionTarget {
 export interface LoggedSet {
   readonly weight: number
   readonly reps: number
+  readonly type?: SetType | undefined
 }
 
 export type ProgressionDecision =
@@ -46,10 +51,12 @@ export const roundToIncrement = (weight: number, increment: number): number => {
 
 export const evaluateProgression = (
   target: ProgressionTarget,
-  logged: ReadonlyArray<LoggedSet>,
+  allSets: ReadonlyArray<LoggedSet>,
   unit = "kg",
 ): ProgressionDecision => {
   const show = (weight: number) => `${formatWeight(weight)} ${unit}`
+
+  const logged = allSets.filter(countsTowardPlan)
 
   if (logged.length === 0) return { kind: "none" }
 
