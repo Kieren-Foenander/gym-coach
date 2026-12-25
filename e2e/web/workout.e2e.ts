@@ -94,6 +94,7 @@ describe("a workout", { requires: ["browser"] }, () => {
     const card = screen.getByTestId(testIds.workout.exercise(firstExercise))
     const weight = card.getByTestId(testIds.workout.weight).getByTestId(testIds.stepper.input)
 
+    await weight.fill("60")
     await card.getByTestId(testIds.workout.setType("warmup")).tap()
     await weight.fill("20")
     await card.getByTestId(testIds.workout.logSet).tap()
@@ -101,8 +102,15 @@ describe("a workout", { requires: ["browser"] }, () => {
 
     // The next set starts as another warm-up until a working set is picked.
     await expect(card.getByTestId(testIds.workout.setType("warmup"))).toHaveAttribute("data-state", CHOICE_STATES.selected)
+
+    // The guide still builds up to the working weight, not to the warm-up just logged.
+    await card.getByTestId(testIds.workout.openLoadingGuide).tap()
+    await expect(screen.getByTestId(testIds.workout.loadingGuide)).toHaveAttribute("data-value", "60")
+    await screen.getByTestId(testIds.sheet.close).tap()
+    await expect(screen.getByTestId(testIds.workout.loadingGuide)).toHaveCount(0)
+
     await card.getByTestId(testIds.workout.setType("working")).tap()
-    await weight.fill("60")
+    await expect(weight).toHaveValue("60")
     await card.getByTestId(testIds.workout.logSet).tap()
     await expect(card.getByTestId(testIds.workout.set(2))).toHaveAttribute("data-state", "working")
 

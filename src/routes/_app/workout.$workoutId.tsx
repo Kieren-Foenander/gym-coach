@@ -22,7 +22,7 @@ import {
 import { catalogByName, isCardio } from "~/domain/catalog"
 import { EXERCISE_STATES, exerciseStates, skippedSetCount, type ExerciseState, type FocusExercise } from "~/domain/focus"
 import { BAR_WEIGHTS, loadKindFor, platesPerSide, WARMUP_LOGGING, warmupFor, type LoadKind } from "~/domain/loading"
-import { draftAfterLogging, draftOf, draftWithType, nextSetDraft, type SetDraft } from "~/domain/set-draft"
+import { draftAfterLogging, draftOf, draftWithType, nextSetDraft, workingWeight, type SetDraft } from "~/domain/set-draft"
 import { plannedSetsDone, SET_TYPE_INFO, SET_TYPES, setMarks, setTypeOf, totalsOf, type SetType } from "~/domain/sets"
 import { describeSuperset, restAfterLogging } from "~/domain/supersets"
 import { REST_STEP_SECONDS, restElapsed } from "~/domain/rest"
@@ -759,7 +759,12 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, super
               Exercise note
             </Button>
             {cardio || loadKind === "none" || editing !== null ? null : (
-              <Button variant="ghost" className="grow whitespace-nowrap px-3 text-sm" onClick={() => setSheet("load")}>
+              <Button
+                variant="ghost"
+                className="grow whitespace-nowrap px-3 text-sm"
+                data-testid={testIds.workout.openLoadingGuide}
+                onClick={() => setSheet("load")}
+              >
                 {loadKind === "bar" ? "Warm-up and plates" : "Warm-up"}
               </Button>
             )}
@@ -798,7 +803,7 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, super
 
       {sheet === "load" ? (
         <Sheet title={exercise.exerciseName} onClose={() => setSheet(null)}>
-          <LoadingGuide kind={loadKind} weight={parseNumber(draft.weight) ?? 0} unit={unit} />
+          <LoadingGuide kind={loadKind} weight={parseNumber(workingWeight(draft, exercise)) ?? 0} unit={unit} />
         </Sheet>
       ) : null}
       {sheet === "note" ? (
@@ -952,7 +957,7 @@ function LoadingGuide({ kind, weight, unit }: LoadingGuideProps) {
   const warmups = warmupFor(kind, weight, bar, unit)
 
   return (
-    <div className="space-y-5 pb-3">
+    <div className="space-y-5 pb-3" data-testid={testIds.workout.loadingGuide} data-value={weight}>
       {onBar ? (
         <>
           <div>

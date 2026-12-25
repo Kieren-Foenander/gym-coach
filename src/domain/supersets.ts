@@ -95,6 +95,47 @@ interface RestingExercise extends Grouped {
   readonly restSeconds: number
 }
 
+/** A set that was tapped: the rest to take after it, and what to call as it is saved. */
+export interface TappedSet {
+  /** The rest to start now it is saved, 0 to end the one running, or null when a later tap already decided. */
+  readonly saved: () => number | null
+  /** Its request is over, saved or not, and the workout has been read again. */
+  readonly settled: () => void
+}
+
+/**
+ * Works out rests from the sets tapped, for a client that shows a set only once the server has it. Both
+ * sets of a round can be tapped before either is saved, and be saved in either order.
+ */
+export const trackTaps = () => {
+  /** What each exercise's count will be once its set on the way is saved. */
+  const counts = new Map<string, number>()
+  let taps = 0
+  let decided = 0
+
+  return (exercises: ReadonlyArray<RestingExercise & { readonly name: string }>, index: number, type: SetType): TappedSet => {
+    const counted = exercises.map((exercise) => ({ ...exercise, logged: Math.max(exercise.logged, counts.get(exercise.name) ?? 0) }))
+    const { name, logged } = counted[index]!
+    const seconds = restAfterLogging(counted, index, type)
+    const tap = ++taps
+
+    if (countsTowardPlan({ type })) counts.set(name, logged + 1)
+
+    return {
+      saved: () => {
+        if (tap < decided) return null
+
+        decided = tap
+
+        return seconds
+      },
+      settled: () => {
+        counts.delete(name)
+      },
+    }
+  }
+}
+
 /**
  * How long to rest after logging a set. In a superset there is none until everyone's set of the round is
  * done, then the longest rest among them. An exercise more than a round behind was left out, so it is not waited for.
