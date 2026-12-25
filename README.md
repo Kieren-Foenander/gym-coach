@@ -39,7 +39,7 @@ The first account needs no invite. To let more people sign up locally, copy `.en
 
 You need Node 24 or later beside Bun: Reylo and the schema script (`bun run db:types`) run on it. The scripts run `db:types` themselves; run it by hand after pulling a new migration with an editor open.
 
-`bun run check` runs lint, typecheck and tests. Lint is type-aware: oxlint uses [tsrs](https://github.com/oxc-project/tsrs) for the type information, while `tsc` stays the type checker.
+`bun run check` runs lint, typecheck and tests. Lint is type-aware: oxlint uses [tsrs](https://github.com/oxc-project/tsrs) for the type information, while `tsc` stays the type checker. Run it with `bun run lint`, not `oxlint` directly: the script tells tsrs how to read the `.sql` files.
 
 ### Checks before a change ships
 
