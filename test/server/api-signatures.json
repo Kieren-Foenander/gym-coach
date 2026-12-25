@@ -948,6 +948,11 @@
                       "number"
                     ]
                   },
+                  "superset": {
+                    "kinds": [
+                      "null"
+                    ]
+                  },
                   "targetWeight": {
                     "kinds": [
                       "null"
@@ -1306,6 +1311,12 @@
                               "number"
                             ]
                           },
+                          "superset": {
+                            "kinds": [
+                              "null",
+                              "number"
+                            ]
+                          },
                           "targetWeight": {
                             "kinds": [
                               "null",
@@ -1619,6 +1630,12 @@
                   ]
                 },
                 "sets": {
+                  "kinds": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "superset": {
                   "kinds": [
                     "null",
                     "number"

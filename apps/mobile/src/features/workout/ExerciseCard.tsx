@@ -6,7 +6,7 @@ import { catalogByName, isCardio } from "~/domain/catalog"
 import type { ExerciseState } from "~/domain/focus"
 import { loadKindFor } from "~/domain/loading"
 import { draftAfterLogging, draftOf, draftWithType, nextSetDraft, type SetDraft } from "~/domain/set-draft"
-import { plannedSetsDone, restAfterSet, SET_TYPE_INFO, setMarks, setTypeOf } from "~/domain/sets"
+import { plannedSetsDone, SET_TYPE_INFO, setMarks, setTypeOf, type SetType } from "~/domain/sets"
 import { testIds } from "~/domain/test-ids"
 import { distanceUnit, type Unit } from "~/domain/units"
 import { formatPrescription, formatReps, formatSet, formatTypedSet, formatWeight } from "~/format"
@@ -19,7 +19,6 @@ import { editSet, logSet, removeSet, sentSetId, useOutbox, withdrawSet } from "@
 import { ExerciseThumbnail } from "@/features/exercises/ExerciseLine"
 import { cn } from "@/lib/cn"
 import { colors } from "@/theme"
-import { startRest } from "./rest-timer"
 
 interface ExerciseCardProps {
   readonly exercise: ShownExercise
@@ -27,13 +26,16 @@ interface ExerciseCardProps {
   readonly state: ExerciseState
   readonly unit: Unit
   readonly workoutId: number
+  /** Its superset and what comes after its set, when it is in one. */
+  readonly superset: string | null
+  readonly onLogged: (type: SetType) => void
 }
 
 /** Which set is being changed: by its pending key while it waits to be sent, else by its id. */
 const sameSet = (a: ShownSet, b: ShownSet) => (a.pendingKey ?? a.id) === (b.pendingKey ?? b.id)
 
 /** One exercise in a workout in progress: what to do, what has been done, and the controls for logging the next set. */
-export function ExerciseCard({ exercise, position, state, unit, workoutId }: ExerciseCardProps) {
+export function ExerciseCard({ exercise, position, state, unit, workoutId, superset, onLogged }: ExerciseCardProps) {
   const navigation = useNavigation()
   const outbox = useOutbox()
   const { act, pending, error } = useAction()
@@ -128,7 +130,7 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
     setAddingExtra(false)
     setDraft((before) => draftAfterLogging(before, exercise))
     setNoteOpen(false)
-    startRest(restAfterSet(draft.type, target?.restSeconds ?? 120), exercise.exerciseName)
+    onLogged(draft.type)
   }
 
   const save = (set: ShownSet) => {
@@ -180,6 +182,11 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
           </View>
         </View>
         <View className="flex-1">
+          {superset === null ? null : (
+            <Eyebrow testID={testIds.workout.superset} numberOfLines={1} className="text-xs text-accent">
+              {superset}
+            </Eyebrow>
+          )}
           {exercise.swappedFrom === null ? null : (
             <Eyebrow numberOfLines={1} className="text-xs text-accent">
               In for {exercise.swappedFrom}

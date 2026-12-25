@@ -8,6 +8,7 @@ import { Button, buttonClass, Card, cardClass, ErrorNote, PageTitle, SectionTitl
 import { localDay } from "~/domain/health"
 import { daysAround } from "~/domain/days"
 import { dayState, testIds } from "~/domain/test-ids"
+import { supersetName } from "~/domain/supersets"
 import { startOfWeek } from "~/domain/week"
 import { activeGoals, describeGoalStreak, MARK_WORDS, summariseWeek, type StreakGoal, type WeekSession } from "~/domain/streaks"
 import { isCardio } from "~/domain/catalog"
@@ -75,7 +76,12 @@ function TodayPage() {
             {nextDay.exercises.map((exercise, index) => (
               <li key={exercise.id} className="flex items-center gap-3 py-2.5">
                 <span className="display tabular w-5 shrink-0 text-lg text-faint">{index + 1}</span>
-                <span className="min-w-0 flex-1 truncate font-semibold">{exercise.exerciseName}</span>
+                <span className="min-w-0 flex-1">
+                  {exercise.superset === null ? null : (
+                    <span className="eyebrow block text-xs text-accent">{supersetName(exercise.superset)}</span>
+                  )}
+                  <span className="block truncate font-semibold">{exercise.exerciseName}</span>
+                </span>
                 {isCardio(exercise.exerciseName) ? (
                   <span className="tabular shrink-0 text-right text-sm text-muted">
                     {formatPrescription(exercise, user.unit)}

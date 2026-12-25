@@ -1,5 +1,6 @@
 import { beforeEach } from "@e2e-dev/mobile"
 import { credentials, describe, expect } from "e2e"
+import { PLAN_TEMPLATES } from "../../src/domain/templates"
 import { dismissSavePasswordIfShown, serverUrl, test, testIds } from "./support"
 
 /**
@@ -107,6 +108,20 @@ describe("a tour of the main screens", { serial: true, requires: ["device"] }, (
 
     await expect(screen.getByTestId(testIds.nav.tab("plan"))).toBeSelected()
     await app.screenshot("03-plan")
+
+    // The tour account has a plan only when an earlier run or the server's setup gave it one.
+    const template = screen.getByTestId(testIds.plan.template(PLAN_TEMPLATES[0]!.id))
+
+    if ((await template.count()) > 0) await template.tap()
+
+    const second = screen.getByTestId(testIds.plan.exercise(PLAN_TEMPLATES[0]!.plan.days[0]!.exercises[1]!.exercise)).first()
+
+    await second.tap()
+    await expect(screen.getByTestId(testIds.plan.supersetSwitch)).toBeVisible()
+    await screen.getByTestId(testIds.plan.supersetSwitch).tap()
+    await screen.getByTestId(testIds.plan.saveExercise).tap()
+    await expect(second).toBeVisible()
+    await app.screenshot("03b-superset")
   })
 
   test("opens one muscle's exercises, and goes back", async ({ app, screen }) => {

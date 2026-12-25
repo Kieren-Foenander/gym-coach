@@ -116,6 +116,35 @@ describe("a workout", { requires: ["browser"] }, () => {
     await expect(screen.getByTestId(testIds.workout.summarySets)).toHaveAttribute("data-value", "1")
   })
 
+  test("supersets two planned exercises and takes turns between them, resting after the round", async ({ screen }) => {
+    await screen.getByTestId(testIds.nav.tab("plan")).tap()
+    await screen.getByTestId(testIds.plan.template(template.id)).tap()
+    await expect(screen.getByTestId(testIds.plan.template(template.id))).toHaveCount(0)
+
+    // An exercise can be on more than one day; the first is on the first day.
+    const planned = screen.getByTestId(testIds.plan.exercise(secondExercise)).first()
+
+    await planned.tap()
+    await screen.getByTestId(testIds.plan.supersetSwitch).tap()
+    await screen.getByTestId(testIds.plan.saveExercise).tap()
+    await expect(planned.getByTestId(testIds.plan.superset)).toHaveAttribute("data-value", "1")
+
+    await screen.getByTestId(testIds.nav.tab("today")).tap()
+    await screen.getByTestId(testIds.today.startNextWorkout).tap()
+
+    const first = screen.getByTestId(testIds.workout.exercise(firstExercise))
+    const second = screen.getByTestId(testIds.workout.exercise(secondExercise))
+
+    await expect(first.getByTestId(testIds.workout.superset)).toHaveAttribute("data-value", "1")
+    await first.getByTestId(testIds.workout.logSet).tap()
+    await expect(second).toHaveAttribute("data-state", EXERCISE_STATES.current)
+    await expect(screen.getByTestId(testIds.workout.rest)).toHaveCount(0)
+
+    await second.getByTestId(testIds.workout.logSet).tap()
+    await expect(first).toHaveAttribute("data-state", EXERCISE_STATES.current)
+    await expect(screen.getByTestId(testIds.workout.rest)).toBeVisible()
+  })
+
   test("an open workout with nothing logged leaves no trace", async ({ screen }) => {
     await screen.getByTestId(testIds.today.startOpenWorkout).tap()
     await screen.getByTestId(testIds.workout.finish).tap()

@@ -58,6 +58,13 @@ export const ProfilePatch = Schema.Struct({
 
 export type ProfilePatch = typeof ProfilePatch.Type
 
+const SupersetWithPrevious = Schema.optional(
+  Schema.Boolean.annotate({
+    description:
+      "true puts it in a superset with the exercise before it on the day: done back to back, with one rest after the round. Link three or more in a row for a circuit. The first exercise of a day has none before it.",
+  }),
+)
+
 /** The prescription for one exercise on one day of a plan. */
 export const ExercisePrescription = Schema.Struct({
   exercise: Name,
@@ -70,6 +77,7 @@ export const ExercisePrescription = Schema.Struct({
   restSeconds: Schema.optional(Int(0, 900)),
   notes: Schema.optional(Text(500)),
   autoProgress: Schema.optional(Schema.Boolean),
+  supersetWithPrevious: SupersetWithPrevious,
 })
 
 export type ExercisePrescription = typeof ExercisePrescription.Type
@@ -93,6 +101,7 @@ export const PlanExercisePatch = Schema.Struct({
   restSeconds: Schema.optional(Int(0, 900)),
   notes: Schema.optional(Text(500)),
   autoProgress: Schema.optional(Schema.Boolean),
+  supersetWithPrevious: SupersetWithPrevious,
 })
 
 export type PlanExercisePatch = typeof PlanExercisePatch.Type

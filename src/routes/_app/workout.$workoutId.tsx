@@ -23,7 +23,8 @@ import { catalogByName, isCardio } from "~/domain/catalog"
 import { EXERCISE_STATES, exerciseStates, skippedSetCount, type ExerciseState, type FocusExercise } from "~/domain/focus"
 import { BAR_WEIGHTS, loadKindFor, platesPerSide, WARMUP_LOGGING, warmupFor, type LoadKind } from "~/domain/loading"
 import { draftAfterLogging, draftOf, draftWithType, nextSetDraft, type SetDraft } from "~/domain/set-draft"
-import { plannedSetsDone, restAfterSet, SET_TYPE_INFO, SET_TYPES, setMarks, setTypeOf, totalsOf, type SetType } from "~/domain/sets"
+import { plannedSetsDone, SET_TYPE_INFO, SET_TYPES, setMarks, setTypeOf, totalsOf, type SetType } from "~/domain/sets"
+import { describeSuperset, restAfterLogging } from "~/domain/supersets"
 import { REST_STEP_SECONDS, restElapsed } from "~/domain/rest"
 import { distanceUnit, type SetInput, type Unit } from "~/domain/schema"
 import { formatClock, formatCompact, formatDay, formatPrescription, formatReps, formatSet, formatTypedSet, formatWeight } from "~/format"
@@ -81,7 +82,11 @@ const focusOf = (exercise: WorkoutExercise): FocusExercise => ({
   planned: exercise.target?.sets ?? 0,
   logged: plannedSetsDone(exercise.sets),
   latest: exercise.sets.reduce<number | null>((latest, set) => Math.max(latest ?? 0, set.id), null),
+  superset: exercise.target?.superset,
 })
+
+/** The rest for an exercise the plan does not set one for. */
+const DEFAULT_REST_SECONDS = 120
 
 function ActiveWorkout({ detail, unit }: WorkoutViewProps) {
   const navigate = useNavigate()
@@ -100,6 +105,17 @@ function ActiveWorkout({ detail, unit }: WorkoutViewProps) {
 
   const focus = detail.exercises.map(focusOf)
   const states = exerciseStates(focus)
+  const named = detail.exercises.map((exercise) => ({ name: exercise.exerciseName, superset: exercise.target?.superset }))
+
+  /** Starts the rest after a set, or ends the last one when the next exercise of a superset comes straight away. */
+  const restAfter = (index: number, type: SetType) => {
+    const resting = focus.map((item, at) => ({ ...item, restSeconds: detail.exercises[at]?.target?.restSeconds ?? DEFAULT_REST_SECONDS }))
+    const seconds = restAfterLogging(resting, index, type)
+
+    if (seconds > 0) startRest(workoutId, seconds)
+    else clearRest()
+  }
+
   const skippedSets = skippedSetCount(focus)
   const [adding, setAdding] = useState(false)
   const taken = detail.exercises.map((item) => item.exerciseName)
@@ -198,7 +214,8 @@ function ActiveWorkout({ detail, unit }: WorkoutViewProps) {
             unit={unit}
             workoutId={workoutId}
             taken={taken}
-            onLogged={(seconds) => startRest(workoutId, seconds)}
+            superset={describeSuperset(named, index)}
+            onLogged={(type) => restAfter(index, type)}
           />
         ))}
         {detail.exercises.length === 0 ? (
@@ -267,7 +284,9 @@ interface ExerciseCardProps {
   readonly workoutId: number
   /** Every exercise already in this workout, so a swap does not offer them. */
   readonly taken: ReadonlyArray<string>
-  readonly onLogged: (restSeconds: number) => void
+  /** Its superset and what comes after its set, when it is in one. */
+  readonly superset: string | null
+  readonly onLogged: (type: SetType) => void
 }
 
 interface RestTimerProps {
@@ -368,7 +387,7 @@ function RestTimer({ left, elapsed, minimised, onMinimise, onExpand, sound, onTo
   )
 }
 
-function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLogged }: ExerciseCardProps) {
+function ExerciseCard({ exercise, position, state, unit, workoutId, taken, superset, onLogged }: ExerciseCardProps) {
   const { act, pending, error } = useAction()
   const { target, sets, previous } = exercise
   const prescribed = target?.sets ?? 0
@@ -456,7 +475,7 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
       setAddingExtra(false)
       setDraft((before) => draftAfterLogging(before, exercise))
       setNoteOpen(false)
-      onLogged(restAfterSet(draft.type, target?.restSeconds ?? 120))
+      onLogged(draft.type)
     })
   }
 
@@ -496,6 +515,11 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
           </span>
         </span>
         <div className="min-w-0 flex-1">
+          {superset === null ? null : (
+            <p className="eyebrow truncate text-xs text-accent" data-testid={testIds.workout.superset} data-value={target?.superset ?? undefined}>
+              {superset}
+            </p>
+          )}
           {exercise.swappedFrom === null ? null : (
             <p className="eyebrow truncate text-xs text-accent">In for {exercise.swappedFrom}</p>
           )}
