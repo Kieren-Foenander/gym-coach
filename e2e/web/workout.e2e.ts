@@ -94,6 +94,7 @@ describe("a workout", { requires: ["browser"] }, () => {
     const card = screen.getByTestId(testIds.workout.exercise(firstExercise))
     const weight = card.getByTestId(testIds.workout.weight).getByTestId(testIds.stepper.input)
 
+    await weight.fill("60")
     await card.getByTestId(testIds.workout.setType("warmup")).tap()
     await weight.fill("20")
     await card.getByTestId(testIds.workout.logSet).tap()
@@ -101,8 +102,15 @@ describe("a workout", { requires: ["browser"] }, () => {
 
     // The next set starts as another warm-up until a working set is picked.
     await expect(card.getByTestId(testIds.workout.setType("warmup"))).toHaveAttribute("data-state", CHOICE_STATES.selected)
+
+    // The guide still builds up to the working weight, not to the warm-up just logged.
+    await card.getByTestId(testIds.workout.openLoadingGuide).tap()
+    await expect(screen.getByTestId(testIds.workout.loadingGuide)).toHaveAttribute("data-value", "60")
+    await screen.getByTestId(testIds.sheet.close).tap()
+    await expect(screen.getByTestId(testIds.workout.loadingGuide)).toHaveCount(0)
+
     await card.getByTestId(testIds.workout.setType("working")).tap()
-    await weight.fill("60")
+    await expect(weight).toHaveValue("60")
     await card.getByTestId(testIds.workout.logSet).tap()
     await expect(card.getByTestId(testIds.workout.set(2))).toHaveAttribute("data-state", "working")
 
@@ -142,6 +150,55 @@ describe("a workout", { requires: ["browser"] }, () => {
 
     await second.getByTestId(testIds.workout.logSet).tap()
     await expect(first).toHaveAttribute("data-state", EXERCISE_STATES.current)
+    await expect(screen.getByTestId(testIds.workout.rest)).toBeVisible()
+  })
+
+  test("rests after a round whose second set was tapped before the first was saved", async ({ browser, screen }) => {
+    await screen.getByTestId(testIds.nav.tab("plan")).tap()
+    await screen.getByTestId(testIds.plan.template(template.id)).tap()
+    await expect(screen.getByTestId(testIds.plan.template(template.id))).toHaveCount(0)
+
+    const planned = screen.getByTestId(testIds.plan.exercise(secondExercise)).first()
+
+    await planned.tap()
+    await screen.getByTestId(testIds.plan.supersetSwitch).tap()
+    await screen.getByTestId(testIds.plan.saveExercise).tap()
+    await expect(planned.getByTestId(testIds.plan.superset)).toHaveAttribute("data-value", "1")
+    await screen.getByTestId(testIds.nav.tab("today")).tap()
+    await screen.getByTestId(testIds.today.startNextWorkout).tap()
+
+    const first = screen.getByTestId(testIds.workout.exercise(firstExercise))
+    const second = screen.getByTestId(testIds.workout.exercise(secondExercise))
+
+    await expect(first.getByTestId(testIds.workout.logSet)).toBeEnabled()
+
+    // The first set to be sent is on a slow connection: it waits until the second one is saved.
+    let release = () => {}
+
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    let held = false
+
+    await browser.route(/_serverFn/, async (route) => {
+      if (!held && route.request.method === "POST" && (route.request.postData ?? "").includes("reps")) {
+        held = true
+        await released
+      }
+
+      await route.fallback()
+    })
+
+    await first.getByTestId(testIds.workout.logSet).tap()
+    await second.getByTestId(testIds.workout.logSet).tap()
+    await expect(second.getByTestId(testIds.workout.set(1))).toBeVisible()
+    await expect(first.getByTestId(testIds.workout.set(1))).toHaveCount(0)
+    await expect(screen.getByTestId(testIds.workout.rest)).toBeVisible()
+
+    // The first set arriving late does not end the rest.
+    release()
+    await expect(first.getByTestId(testIds.workout.set(1))).toBeVisible()
     await expect(screen.getByTestId(testIds.workout.rest)).toBeVisible()
   })
 

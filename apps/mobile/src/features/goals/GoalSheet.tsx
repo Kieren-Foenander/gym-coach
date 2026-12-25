@@ -3,6 +3,8 @@ import { Alert, View } from "react-native"
 import { shiftDay } from "~/domain/days"
 import {
   emptyGoalForm,
+  GOAL_DIRECTION_LABELS,
+  GOAL_DIRECTIONS,
   GOAL_METRIC_LABELS,
   GOAL_METRICS,
   GOAL_WEEKS,
@@ -66,7 +68,7 @@ function GoalForm({ goal, today, onDone }: GoalFormProps) {
 
   // An exercise picked for a weight does not carry over to a cardio time, or the other way.
   const pickMetric = (metric: GoalMetric) =>
-    change({ metric, target: "", exercise: isExerciseMetric(metric) && form.exercise !== "" && metricSuits(metric, form.exercise) ? form.exercise : "" })
+    change({ metric, direction: null, target: "", exercise: isExerciseMetric(metric) && form.exercise !== "" && metricSuits(metric, form.exercise) ? form.exercise : "" })
 
   const pickExercise = (exercise: string) => {
     if (metricSuits(form.metric, exercise)) {
@@ -87,7 +89,7 @@ function GoalForm({ goal, today, onDone }: GoalFormProps) {
     setProblem(null)
 
     void act(async () => {
-      if (goal) await call("updateGoal", { goalId: goal.id, day: today, changes: { target: read.goal.target, targetDay: read.goal.targetDay } })
+      if (goal) await call("updateGoal", { goalId: goal.id, day: today, changes: { target: read.goal.target, targetDay: read.goal.targetDay, direction: read.goal.direction } })
       else await call("createGoal", { day: today, goal: read.goal })
 
       onDone()
@@ -147,6 +149,19 @@ function GoalForm({ goal, today, onDone }: GoalFormProps) {
               <TextInput testID={testIds.goals.distance} keyboardType="decimal-pad" value={form.distance} onChangeText={(distance) => change({ distance })} />
             </Field>
           ) : null}
+          {needsExercise ? null : (
+            <View accessibilityLabel="Which way it should go" className="flex-row gap-2">
+              {GOAL_DIRECTIONS.map((direction) => (
+                <Chip
+                  key={direction}
+                  testID={testIds.goals.direction(direction)}
+                  label={GOAL_DIRECTION_LABELS[direction]}
+                  selected={form.direction === direction}
+                  onPress={() => change({ direction })}
+                />
+              ))}
+            </View>
+          )}
           <Field label={targetLabel(form.metric, unit)}>
             <TextInput
               testID={testIds.goals.target}

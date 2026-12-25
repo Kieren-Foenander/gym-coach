@@ -23,6 +23,13 @@ export const GOAL_METRIC_LABELS: Record<GoalMetric, string> = {
   ...MEASUREMENT_LABELS,
 }
 
+/** Whether the target is above or below where the goal starts. A lift goes up and a time down; a measurement can go either way. */
+export const GOAL_DIRECTIONS = ["up", "down"] as const
+
+export type GoalDirection = (typeof GOAL_DIRECTIONS)[number]
+
+export const GOAL_DIRECTION_LABELS: Record<GoalDirection, string> = { up: "Go up to it", down: "Go down to it" }
+
 export const MAX_GOALS = 5
 
 /** Most a target can be, which is a day in seconds for a cardio time. */
@@ -40,6 +47,8 @@ export interface GoalReading {
 export interface Goal {
   readonly id: number
   readonly metric: GoalMetric
+  /** Kept with the goal, because where it starts from can change with the log. */
+  readonly direction: GoalDirection
   /** Null for a body measurement. */
   readonly exerciseName: string | null
   /** The distance a cardio time is over, else null. */
@@ -85,12 +94,16 @@ export const goalProgress = (metric: GoalMetric, readings: ReadonlyArray<GoalRea
   return { start, current: start === null ? null : best(metric, [start, ...after]) }
 }
 
-/** Whether a value has got to the target. A measurement can be on its way up or down, which its start decides. */
-export const reaches = (metric: GoalMetric, value: number, target: number, start: number): boolean => {
-  const down = metric === "cardioTime" || (isMeasurement(metric) && target < start)
+/** The way a goal has to go when its metric decides, or null for a measurement. */
+export const fixedDirection = (metric: GoalMetric): GoalDirection | null => {
+  if (isMeasurement(metric)) return null
 
-  return down ? value <= target : value >= target
+  return metric === "cardioTime" ? "down" : "up"
 }
+
+/** Whether a value has got to the target. */
+export const reaches = (direction: GoalDirection, value: number, target: number): boolean =>
+  direction === "down" ? value <= target : value >= target
 
 /** How a goal is going. Shown in its `data-state` too. */
 export const GOAL_STATES = { waiting: "waiting", onPace: "on-pace", behind: "behind", reached: "reached", missed: "missed" } as const
@@ -116,7 +129,7 @@ const unitInterval = (value: number) => Math.min(1, Math.max(0, value))
  * with a tenth of the time (a week at most) of grace, because lifts and weigh-ins come every few days.
  */
 export const goalPace = (goal: Goal, today: string): GoalPace => {
-  const { metric, start, current, target, targetDay } = goal
+  const { metric, direction, start, current, target, targetDay } = goal
   const daysLeft = daysBetween(today, targetDay)
 
   if (start === null || current === null) return { state: daysLeft < 0 ? "missed" : "waiting", done: 0, due: 0, expected: null, daysLeft }
@@ -128,11 +141,13 @@ export const goalPace = (goal: Goal, today: string): GoalPace => {
   const elapsed = Math.min(total, Math.max(0, daysBetween(from, today)))
   const due = elapsed / total
   const step = metric === "cardioTime" ? 1 : 10
-  const expected = Math.round((start.value + (target - start.value) * due) * step) / step
+  // A first measurement already past the target leaves nothing to go: it is reached, until a later one is not.
+  const togo = reaches(direction, start.value, target) ? 0 : target - start.value
+  const expected = Math.round((target - togo * (1 - due)) * step) / step
 
-  if (reaches(metric, current.value, target, start.value)) return { state: "reached", done: 1, due, expected, daysLeft }
+  if (reaches(direction, current.value, target)) return { state: "reached", done: 1, due, expected, daysLeft }
 
-  const done = unitInterval((current.value - start.value) / (target - start.value))
+  const done = togo === 0 ? 0 : unitInterval((current.value - start.value) / togo)
   const grace = Math.min(7, total / 10)
 
   if (daysLeft < 0) return { state: "missed", done, due, expected, daysLeft }
@@ -184,6 +199,8 @@ export const describePace = (goal: Goal, pace: GoalPace, unit: Unit): string => 
 /** The form for a goal in both clients, as typed. */
 export interface GoalForm {
   readonly metric: GoalMetric
+  /** For a measurement. Null until picked. */
+  readonly direction: GoalDirection | null
   readonly exercise: string
   readonly distance: string
   readonly target: string
@@ -192,6 +209,7 @@ export interface GoalForm {
 
 export const emptyGoalForm = (today: string): GoalForm => ({
   metric: "oneRepMax",
+  direction: null,
   exercise: "",
   distance: "5",
   target: "",
@@ -200,6 +218,7 @@ export const emptyGoalForm = (today: string): GoalForm => ({
 
 export const goalFormFor = (goal: Goal): GoalForm => ({
   metric: goal.metric,
+  direction: goal.direction,
   exercise: goal.exerciseName ?? "",
   distance: formatWeight(goal.distance ?? 0),
   target: goal.metric === "cardioTime" ? formatClock(goal.target) : formatWeight(goal.target),
@@ -224,6 +243,7 @@ export const readTime = (text: string): number | null => {
 
 export interface GoalValues {
   readonly metric: GoalMetric
+  readonly direction?: GoalDirection
   readonly exercise?: string
   readonly distance?: number
   readonly target: number
@@ -240,6 +260,8 @@ export const readGoalForm = (form: GoalForm, today: string): { readonly goal: Go
 
   if (timed && distance === null) return { problem: "Enter the distance" }
 
+  if (!isExerciseMetric(form.metric) && form.direction === null) return { problem: "Pick whether it should go up or down" }
+
   if (target === null) return { problem: timed ? "Enter the time as minutes and seconds, such as 25:00" : "Enter a target above 0" }
 
   if (!isDay(form.targetDay)) return { problem: "Enter the date as year-month-day, such as 2027-03-31" }
@@ -248,7 +270,7 @@ export const readGoalForm = (form: GoalForm, today: string): { readonly goal: Go
 
   const values = { metric: form.metric, target, targetDay: form.targetDay }
 
-  if (!isExerciseMetric(form.metric)) return { goal: values }
+  if (!isExerciseMetric(form.metric) && form.direction !== null) return { goal: { ...values, direction: form.direction } }
 
   if (!timed || distance === null) return { goal: { ...values, exercise: form.exercise } }
 

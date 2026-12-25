@@ -39,7 +39,7 @@ import { CurrentUser, type User } from "./repo"
 
 const INSTRUCTIONS = `This server is the user's gym training log. You are acting as their strength coach.
 
-Start with get_overview: it returns their profile, the active plan (with the ids other tools need), recent workouts, and recent weight changes.
+Start with get_overview, giving it the user's own calendar day when you know it: it returns their profile, the active plan (with the ids other tools need), recent workouts, and recent weight changes.
 
 How the app works:
 - A plan has days; each day lists exercises with sets, a rep range, a target weight, a weight increment and a rest time.
@@ -59,7 +59,7 @@ How the app works:
 - create_plan replaces the active plan (the old one is archived). Ask before replacing a plan the user is in the middle of.
 - Mini workouts are small sets the user does at home through the day, such as 25 push-ups at a time toward 100 a day. The app sends nudges to their phone at random times inside a window they set, each asking for what keeps them on course. Read them with get_mini_workouts, change the targets or the window with update_mini_workouts, and record a set the user tells you about with log_mini_workout. They are kept apart from workouts: they never appear in the training history and do not count toward training streaks.
 - Streak goals decide what the app's calendar and streak count: each goal is an activity ("training" is any workout except walks, "walking" is walks only, "any" is both, "minis" is days every mini workout target was met) and how often (every day, or a number of days a week). There are one to three, the first leading. A walk is a workout whose only exercise is "Walk". When the user says what they want to keep up, such as walking daily or lifting three times a week, set it with update_profile streakGoals.
-- Goals have a target and a date: an estimated one-rep max, a heaviest set, a cardio time over a distance, bodyweight or another measurement. The app shows them on the home screen with whether the user is on pace, and get_overview and get_goals give the same. When the user names a number and a date, set it with create_goal; if they give no date, agree one. Progress is read from the log, so there is nothing to update as they get closer. Behind means less far than a straight line from the start to the target, with up to a week of grace. They are separate from the profile's goal, which is free text on what the user wants overall, and from streak goals.
+- Goals have a target and a date: an estimated one-rep max, a heaviest set, a cardio time over a distance, bodyweight or another measurement. The app shows them on the home screen with whether the user is on pace, and get_overview and get_goals give the same. When the user names a number and a date, set it with create_goal; if they give no date, agree one. Progress is read from the log, so there is nothing to update as they get closer. Behind means less far than a straight line from the start to the target, with up to a week of grace. A measurement's goal goes up or down, which you can say when setting it; turning one around starts it again from where the user is. They are separate from the profile's goal, which is free text on what the user wants overall, and from streak goals.
 - Use add_coach_note for a short message the user should see on the app's home screen, such as the focus for the coming week.
 - Base advice on the logged data. If there is little history, say so and ask about goals, schedule, equipment and injuries, then save what you learn with update_profile.
 - If a tool here is confusing, answers wrongly or lacks something you needed, report it with send_feedback, even if you found a way round it. Don't wait to be asked.`
@@ -74,6 +74,9 @@ const describe = <S extends Schema.Top>(schema: S, description: string) => schem
 const GetOverview = Tool.make("get_overview", {
   description:
     "Profile, active plan with ids, the next planned day, goals with progress and pace, recent workouts, coach notes and recent weight changes. Call this first.",
+  parameters: Schema.Struct({
+    today: Schema.optional(describedDay("The user's own calendar day today, as YYYY-MM-DD. Goals are judged on it; without it, on the day in UTC, which can be the day before or after.")),
+  }),
   success: Schema.Unknown,
   ...options,
 }).annotate(Tool.Readonly, true)
@@ -234,7 +237,7 @@ const CreateGoal = Tool.make("create_goal", {
 }).annotate(Tool.Destructive, false)
 
 const UpdateGoal = Tool.make("update_goal", {
-  description: "Change a goal's target, its date, or both. It keeps where it started. For another exercise or metric, delete it and create a new one.",
+  description: "Change a goal's target, its date or, for a measurement, its direction. It keeps where it started, unless the direction changes. A target the user is already past is refused. For another exercise or metric, delete it and create a new one.",
   parameters: Schema.Struct({ goalId: describe(Id, "The goal id from get_goals."), today: describedDay(TODAY), ...GoalPatch.fields }),
   success: Schema.Unknown,
   ...options,
@@ -420,6 +423,7 @@ const goalFor = (goal: Goal, today: string, unit: User["unit"]) => {
     id: goal.id,
     title: goalTitle(goal, unit),
     metric: goal.metric,
+    direction: goal.direction,
     exercise: goal.exerciseName,
     distance: goal.distance,
     target: goal.target,
@@ -454,12 +458,12 @@ export const GymHandlers = GymToolkit.toLayer(
       )
 
     return {
-      get_overview: () =>
+      get_overview: ({ today: ownDay }) =>
         run(
           Effect.gen(function* () {
             const user = yield* CurrentUser
             const today = yield* Repo.getToday()
-            const day = yield* utcDay
+            const day = ownDay ?? (yield* utcDay)
             const goals = yield* Goals.listGoals()
 
             return {

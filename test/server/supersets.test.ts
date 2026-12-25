@@ -117,4 +117,44 @@ describe("supersets", () => {
     ).toHaveProperty("error")
     expect(await day()).toEqual([["Squat", null]])
   })
+
+  describe("when the database fails part-way", () => {
+    const circuit = [planned("Squat"), planned("Leg Press", true), planned("Bench Press"), planned("Barbell Row", true)]
+    const joined = [["Squat", 1], ["Leg Press", 1], ["Bench Press", 2], ["Barbell Row", 2]]
+
+    /** Refuses to write the last exercise's row, after the others were written. */
+    const refuseLast = async () => {
+      server.exec(`CREATE TRIGGER refuse BEFORE UPDATE ON plan_exercises WHEN OLD.id = ${await idOf("Barbell Row")}
+        BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+
+      return () => server.exec("DROP TRIGGER refuse")
+    }
+
+    it("keeps the day as it was when parting a superset, and a retry parts it", async () => {
+      await build(...circuit)
+      const allow = await refuseLast()
+      const part = async () => me.call("updatePlanExercise", { planExerciseId: await idOf("Leg Press"), changes: { supersetWithPrevious: false } })
+
+      expect(await day()).toEqual(joined)
+      await expect(part()).rejects.toThrow()
+      expect(await day()).toEqual(joined)
+
+      allow()
+      await part()
+      expect(await day()).toEqual([["Squat", null], ["Leg Press", null], ["Bench Press", 1], ["Barbell Row", 1]])
+    })
+
+    it("keeps the exercise and both supersets when removing it, and a retry removes it", async () => {
+      await build(...circuit)
+      const allow = await refuseLast()
+      const legPress = await idOf("Leg Press")
+
+      await expect(me.call("removePlanExercise", { planExerciseId: legPress })).rejects.toThrow()
+      expect(await day()).toEqual(joined)
+
+      allow()
+      await me.call("removePlanExercise", { planExerciseId: legPress })
+      expect(await day()).toEqual([["Squat", null], ["Bench Press", 1], ["Barbell Row", 1]])
+    })
+  })
 })

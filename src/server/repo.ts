@@ -30,6 +30,7 @@ import {
 import type { SetType } from "~/domain/sets"
 import { movedInDay, supersetsFromLinks, tidySupersets, withLink, type SupersetGroup } from "~/domain/supersets"
 import { Invalid, NotFound } from "./errors"
+import { atomically } from "./atomically"
 
 // ---------------------------------------------------------------- models
 
@@ -426,17 +427,23 @@ const dayOrder = Effect.fn("dayOrder")(function* (planDayId: number) {
     SELECT id, superset_group AS superset FROM plan_exercises WHERE plan_day_id = ${planDayId} ORDER BY position, id`
 })
 
-/** Saves a day's order and supersets together. */
+/**
+ * Saves a day's order and supersets, and takes an exercise off the day if one is given, as one write.
+ * Numbers saved only part of the way would join supersets that are next to each other for good.
+ */
 const saveDayOrder = Effect.fn("saveDayOrder")(function* (
   ids: ReadonlyArray<number>,
   supersets: ReadonlyArray<SupersetGroup>,
+  removedId?: number,
 ) {
   const sql = yield* sqlClient
-  yield* Effect.forEach(
-    ids,
+
+  const updates = ids.map(
     (id, position) =>
       sql`UPDATE plan_exercises SET position = ${position}, superset_group = ${supersets[position] ?? null} WHERE id = ${id}`,
   )
+
+  yield* atomically(removedId === undefined ? updates : [sql`DELETE FROM plan_exercises WHERE id = ${removedId}`, ...updates])
 })
 
 /** Puts an exercise in a superset with the one before it on its day, or parts them. */
@@ -533,14 +540,11 @@ export const addPlanExercise = Effect.fn("addPlanExercise")(function* (
 })
 
 export const removePlanExercise = Effect.fn("removePlanExercise")(function* (planExerciseId: number) {
-  const sql = yield* sqlClient
   const existing = yield* ownedPlanExercise(planExerciseId)
-  yield* sql`DELETE FROM plan_exercises WHERE id = ${existing.id}`
+  const left = (yield* dayOrder(existing.planDayId)).filter((row) => row.id !== existing.id)
 
   // A superset left with one exercise is no longer one.
-  const left = yield* dayOrder(existing.planDayId)
-
-  yield* saveDayOrder(left.map((row) => row.id), tidySupersets(left.map((row) => row.superset)))
+  yield* saveDayOrder(left.map((row) => row.id), tidySupersets(left.map((row) => row.superset)), existing.id)
 
   return existing
 })
