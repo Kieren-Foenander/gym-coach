@@ -362,6 +362,7 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
             </Button>
             {cardio || loadKind === "none" || editing !== null ? null : (
               <Button
+                testID={testIds.workout.openLoadingGuide}
                 variant="ghost"
                 className="grow px-3"
                 labelClassName="text-sm"

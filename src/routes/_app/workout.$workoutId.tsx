@@ -735,7 +735,12 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
               Exercise note
             </Button>
             {cardio || loadKind === "none" || editing !== null ? null : (
-              <Button variant="ghost" className="grow whitespace-nowrap px-3 text-sm" onClick={() => setSheet("load")}>
+              <Button
+                variant="ghost"
+                className="grow whitespace-nowrap px-3 text-sm"
+                data-testid={testIds.workout.openLoadingGuide}
+                onClick={() => setSheet("load")}
+              >
                 {loadKind === "bar" ? "Warm-up and plates" : "Warm-up"}
               </Button>
             )}
@@ -928,7 +933,7 @@ function LoadingGuide({ kind, weight, unit }: LoadingGuideProps) {
   const warmups = warmupFor(kind, weight, bar, unit)
 
   return (
-    <div className="space-y-5 pb-3">
+    <div className="space-y-5 pb-3" data-testid={testIds.workout.loadingGuide} data-value={weight}>
       {onBar ? (
         <>
           <div>
