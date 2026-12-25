@@ -144,6 +144,13 @@ export const testIds = {
   },
   plan: {
     template: keyed<string>("plan.template"),
+    /** One planned exercise, keyed by the exercise. Opens its form. */
+    exercise: (name: string) => `plan.exercise:${slugFor(name)}`,
+    /** Inside a planned exercise: the superset it is in; `data-value` is the superset's number. */
+    superset: "plan.superset",
+    /** In an exercise's form: whether it is in a superset with the one before it, in `data-state` (TOGGLE_STATES). */
+    supersetSwitch: "plan.superset-switch",
+    saveExercise: "plan.save-exercise",
   },
   history: {
     /** How many workouts the history holds in all; `data-value` is the count. */
@@ -164,6 +171,8 @@ export const testIds = {
     exercise: (name: string) => `workout.exercise:${slugFor(name)}`,
     /** The exercise's name in its card, which opens the exercise's page. */
     exerciseName: "workout.exercise-name",
+    /** The superset an exercise is in; `data-value` is the superset's number. */
+    superset: "workout.superset",
     addExercise: "workout.add-exercise",
     weight: "workout.weight",
     /** A cardio exercise's time and distance, in place of weight and reps. */

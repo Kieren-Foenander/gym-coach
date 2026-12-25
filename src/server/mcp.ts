@@ -39,6 +39,7 @@ Start with get_overview: it returns their profile, the active plan (with the ids
 
 How the app works:
 - A plan has days; each day lists exercises with sets, a rep range, a target weight, a weight increment and a rest time.
+- Exercises next to each other on a day can be a superset (or, with three or more, a circuit): done back to back, resting once after each round for the longest rest among them. Reading a plan, exercises with the same superset number on a day are together, and null means on its own. Writing one, set supersetWithPrevious on every exercise but the first of the group. Moving or removing exercises never leaves a superset of one.
 - The user logs sets in the app on their phone. All weights are in the unit given in the profile.
 - A set may carry an rpe: the user's effort rating from 6 to 10, where 10 means nothing left. Use it when judging whether a weight is right.
 - A set has a type. warmup sets are in the history but in no total: not volume, set counts, get_exercise_progress, personal bests or the app's progression rule. A drop set (lighter, straight after another) counts in volume and progress but is extra to the plan's sets, so the rule ignores it. A failure set is a working set taken until no more reps were possible. get_training_history gives the type only when it is not "working"; log_workout takes one on each set. A plan's sets are working sets: do not add warm-ups to them, put advice on warming up in the exercise's notes.
@@ -124,7 +125,7 @@ const CreatePlan = Tool.make("create_plan", {
 
 const UpdatePlanExercise = Tool.make("update_plan_exercise", {
   description:
-    "Change the prescription for one exercise in the active plan: sets, rep range, target weight, increment, rest, notes, or whether the app auto-progresses it. Only the fields given are changed.",
+    "Change the prescription for one exercise in the active plan: sets, rep range, target weight, increment, rest, notes, whether the app auto-progresses it, or whether it is in a superset with the exercise before it. Only the fields given are changed.",
   parameters: Schema.Struct({
     planExerciseId: describe(Id, "The plan exercise id from get_overview."),
     changes: PlanExercisePatch,

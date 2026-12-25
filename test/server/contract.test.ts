@@ -79,8 +79,13 @@ const STEPS = {
 
     return record("addPlanExercise", { planDayId: day.id, exercise: { exercise: "Plank", sets: 3, repMin: 30, repMax: 60 } })
   },
-  updatePlanExercise: async () =>
-    record("updatePlanExercise", { planExerciseId: (await firstPlanExercise()).id, changes: { targetWeight: 60, notes: "Pause at the bottom" } }),
+  updatePlanExercise: async () => {
+    const second = (await plan()).days[0]!.exercises[1]!
+
+    await record("updatePlanExercise", { planExerciseId: second.id, changes: { supersetWithPrevious: true } })
+
+    return record("updatePlanExercise", { planExerciseId: (await firstPlanExercise()).id, changes: { targetWeight: 60, notes: "Pause at the bottom" } })
+  },
   movePlanExercise: async () => {
     const exercises = (await plan()).days[0]!.exercises
 

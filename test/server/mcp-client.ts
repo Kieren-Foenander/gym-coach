@@ -5,7 +5,13 @@ import { mcpHandlerFor } from "~/server/mcp"
 import type { TestServer } from "./harness"
 
 const Answer = Schema.Struct({
-  result: Schema.optional(Schema.Struct({ structuredContent: Schema.Record(Schema.String, Schema.Json) })),
+  result: Schema.optional(
+    Schema.Struct({
+      structuredContent: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+      /** The message alone, when a tool refused. */
+      content: Schema.Array(Schema.Struct({ text: Schema.optional(Schema.String) })),
+    }),
+  ),
   /** What the server says to arguments that do not fit the tool. */
   error: Schema.optional(Schema.Struct({ message: Schema.String })),
 })
@@ -36,6 +42,6 @@ export const mcpFor = async (server: TestServer, email: string) => {
 
     const { result, error } = Schema.decodeUnknownSync(Schema.fromJsonString(Answer))(data?.slice("data: ".length) ?? text)
 
-    return result?.structuredContent ?? { error: error?.message ?? "No answer" }
+    return result?.structuredContent ?? { error: error?.message ?? result?.content[0]?.text ?? "No answer" }
   }
 }

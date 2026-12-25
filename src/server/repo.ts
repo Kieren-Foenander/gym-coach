@@ -28,7 +28,9 @@ import {
   type WorkoutKind,
 } from "~/domain/streaks"
 import type { SetType } from "~/domain/sets"
+import { movedInDay, supersetsFromLinks, tidySupersets, withLink, type SupersetGroup } from "~/domain/supersets"
 import { Invalid, NotFound } from "./errors"
+import { atomically } from "./atomically"
 
 // ---------------------------------------------------------------- models
 
@@ -81,6 +83,8 @@ export interface PlanExercise {
   readonly notes: string
   readonly autoProgress: boolean
   readonly missStreak: number
+  /** The superset it is in on its day, numbered from the top, or null when it is done on its own. */
+  readonly superset: number | null
 }
 
 export interface PlanDay {
@@ -201,7 +205,12 @@ const toPlanExercise = (row: PlanExerciseRow): PlanExercise => ({
 
 const PLAN_EXERCISE_COLUMNS = `pe.id, pe.plan_day_id, pe.exercise_id, e.name AS exercise_name, e.muscle_group,
   pe.position, pe.sets, pe.rep_min, pe.rep_max, pe.target_weight, pe.increment, pe.rest_seconds, pe.notes,
-  pe.auto_progress, pe.miss_streak`
+  pe.auto_progress, pe.miss_streak, pe.superset_group AS superset`
+
+const checkSupersetLinks = (exercises: ReadonlyArray<ExercisePrescription>) =>
+  exercises[0]?.supersetWithPrevious
+    ? Effect.fail(new Invalid({ reason: `${exercises[0].exercise} comes first on its day, so there is no exercise before it to superset with` }))
+    : Effect.void
 
 /** Whether a workout_sets row counts in totals, charts and bests: anything but a warm-up (countsInTotals in src/domain/sets.ts). */
 const COUNTED = `s.set_type != 'warmup'`
@@ -323,6 +332,7 @@ const insertPlanExercise = Effect.fn("insertPlanExercise")(function* (
   planDayId: number,
   position: number,
   input: ExercisePrescription,
+  superset: SupersetGroup = null,
 ) {
   const sql = yield* sqlClient
   const user = yield* CurrentUser
@@ -331,10 +341,11 @@ const insertPlanExercise = Effect.fn("insertPlanExercise")(function* (
 
   const rows = yield* sql<{ id: number }>`
     INSERT INTO plan_exercises
-      (plan_day_id, exercise_id, position, sets, rep_min, rep_max, target_weight, increment, rest_seconds, notes, auto_progress)
+      (plan_day_id, exercise_id, position, sets, rep_min, rep_max, target_weight, increment, rest_seconds, notes, auto_progress,
+        superset_group)
     VALUES (${planDayId}, ${exerciseId}, ${position}, ${input.sets}, ${input.repMin}, ${input.repMax},
       ${input.targetWeight ?? null}, ${input.increment ?? defaultIncrement(user.unit)}, ${input.restSeconds ?? 120},
-      ${input.notes ?? ""}, ${input.autoProgress === false || isCardio(input.exercise) ? 0 : 1})
+      ${input.notes ?? ""}, ${input.autoProgress === false || isCardio(input.exercise) ? 0 : 1}, ${superset})
     RETURNING id`
 
   return rows[0]!.id
@@ -347,6 +358,8 @@ export const createPlan = Effect.fn("createPlan")(function* (input: PlanInput, s
 
   for (const day of input.days) {
     for (const exercise of day.exercises) yield* checkRepRange(exercise.repMin, exercise.repMax)
+
+    yield* checkSupersetLinks(day.exercises)
   }
 
   yield* sql`UPDATE plans SET status = 'archived' WHERE user_id = ${user.id} AND status = 'active'`
@@ -362,8 +375,10 @@ export const createPlan = Effect.fn("createPlan")(function* (input: PlanInput, s
     const days = yield* sql<{ id: number }>`
       INSERT INTO plan_days (plan_id, position, name) VALUES (${planId}, ${dayIndex}, ${day.name}) RETURNING id`
 
+    const supersets = supersetsFromLinks(day.exercises.map((exercise) => exercise.supersetWithPrevious === true))
+
     for (const [index, exercise] of day.exercises.entries()) {
-      yield* insertPlanExercise(days[0]!.id, index, exercise)
+      yield* insertPlanExercise(days[0]!.id, index, exercise, supersets[index])
     }
   }
 
@@ -396,6 +411,41 @@ const ownedPlanExercise = Effect.fn("ownedPlanExercise")(function* (planExercise
   const row = rows[0]
 
   return row ? toPlanExercise(row) : yield* new NotFound({ what: `Plan exercise ${planExerciseId}` })
+})
+
+/** A day's exercises in order, with the superset each is in. */
+const dayOrder = Effect.fn("dayOrder")(function* (planDayId: number) {
+  const sql = yield* sqlClient
+
+  return yield* sql<{ id: number; superset: SupersetGroup }>`
+    SELECT id, superset_group AS superset FROM plan_exercises WHERE plan_day_id = ${planDayId} ORDER BY position, id`
+})
+
+/**
+ * Saves a day's order and supersets, and takes an exercise off the day if one is given, as one write.
+ * Numbers saved only part of the way would join supersets that are next to each other for good.
+ */
+const saveDayOrder = Effect.fn("saveDayOrder")(function* (
+  ids: ReadonlyArray<number>,
+  supersets: ReadonlyArray<SupersetGroup>,
+  removedId?: number,
+) {
+  const sql = yield* sqlClient
+
+  const updates = ids.map(
+    (id, position) =>
+      sql`UPDATE plan_exercises SET position = ${position}, superset_group = ${supersets[position] ?? null} WHERE id = ${id}`,
+  )
+
+  yield* atomically(removedId === undefined ? updates : [sql`DELETE FROM plan_exercises WHERE id = ${removedId}`, ...updates])
+})
+
+/** Puts an exercise in a superset with the one before it on its day, or parts them. */
+const linkToPrevious = Effect.fn("linkToPrevious")(function* (planDayId: number, planExerciseId: number, linked: boolean) {
+  const day = yield* dayOrder(planDayId)
+  const index = day.findIndex((row) => row.id === planExerciseId)
+
+  yield* saveDayOrder(day.map((row) => row.id), withLink(day.map((row) => row.superset), index, linked))
 })
 
 export const addPlanDay = Effect.fn("addPlanDay")(function* (name: string) {
@@ -444,17 +494,15 @@ export const movePlanExercise = Effect.fn("movePlanExercise")(function* (
   planExerciseId: number,
   direction: Direction,
 ) {
-  const sql = yield* sqlClient
   const exercise = yield* ownedPlanExercise(planExerciseId)
-
-  const siblings = yield* sql<{ id: number }>`
-    SELECT id FROM plan_exercises WHERE plan_day_id = ${exercise.planDayId} ORDER BY position, id`
-
-  const order = moved(siblings.map((row) => row.id), exercise.id, direction)
+  const day = yield* dayOrder(exercise.planDayId)
+  const order = movedInDay(day.map((row) => row.superset), day.findIndex((row) => row.id === exercise.id), direction)
 
   if (!order) return
 
-  yield* Effect.forEach(order, (id, position) => sql`UPDATE plan_exercises SET position = ${position} WHERE id = ${id}`)
+  const rows = order.map((index) => day[index]!)
+
+  yield* saveDayOrder(rows.map((row) => row.id), tidySupersets(rows.map((row) => row.superset)))
 })
 
 export const removePlanDay = Effect.fn("removePlanDay")(function* (planDayId: number) {
@@ -471,18 +519,26 @@ export const addPlanExercise = Effect.fn("addPlanExercise")(function* (
   const sql = yield* sqlClient
   const day = yield* ownedPlanDay(planDayId)
 
+  const existing = yield* dayOrder(day.id)
+
+  if (existing.length === 0) yield* checkSupersetLinks([input])
+
   const rows = yield* sql<{ next: number }>`
     SELECT COALESCE(MAX(position), -1) + 1 AS next FROM plan_exercises WHERE plan_day_id = ${day.id}`
 
   const id = yield* insertPlanExercise(day.id, rows[0]!.next, input)
 
+  if (input.supersetWithPrevious) yield* linkToPrevious(day.id, id, true)
+
   return yield* ownedPlanExercise(id)
 })
 
 export const removePlanExercise = Effect.fn("removePlanExercise")(function* (planExerciseId: number) {
-  const sql = yield* sqlClient
   const existing = yield* ownedPlanExercise(planExerciseId)
-  yield* sql`DELETE FROM plan_exercises WHERE id = ${existing.id}`
+  const left = (yield* dayOrder(existing.planDayId)).filter((row) => row.id !== existing.id)
+
+  // A superset left with one exercise is no longer one.
+  yield* saveDayOrder(left.map((row) => row.id), tidySupersets(left.map((row) => row.superset)), existing.id)
 
   return existing
 })
@@ -526,6 +582,11 @@ export const updatePlanExercise = Effect.fn("updatePlanExercise")(function* (
   }
 
   yield* checkRepRange(next.repMin, next.repMax)
+
+  if (patch.supersetWithPrevious && (yield* dayOrder(existing.planDayId))[0]?.id === existing.id) {
+    return yield* new Invalid({ reason: `${existing.exerciseName} comes first on its day, so there is no exercise before it to superset with` })
+  }
+
   const weightChanged = next.targetWeight !== existing.targetWeight
   yield* sql`
     UPDATE plan_exercises SET sets = ${next.sets}, rep_min = ${next.repMin}, rep_max = ${next.repMax},
@@ -533,6 +594,8 @@ export const updatePlanExercise = Effect.fn("updatePlanExercise")(function* (
       notes = ${next.notes}, auto_progress = ${next.autoProgress ? 1 : 0},
       miss_streak = ${weightChanged ? 0 : existing.missStreak}
     WHERE id = ${existing.id}`
+
+  if (patch.supersetWithPrevious !== undefined) yield* linkToPrevious(existing.planDayId, existing.id, patch.supersetWithPrevious)
 
   const prescriptionChanged =
     next.sets !== existing.sets || next.repMin !== existing.repMin || next.repMax !== existing.repMax
@@ -554,7 +617,7 @@ export const updatePlanExercise = Effect.fn("updatePlanExercise")(function* (
     })
   }
 
-  return { ...existing, ...next, missStreak: weightChanged ? 0 : existing.missStreak } satisfies PlanExercise
+  return yield* ownedPlanExercise(existing.id)
 })
 
 // ---------------------------------------------------------------- workouts
