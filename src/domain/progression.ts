@@ -4,9 +4,10 @@ import { countsTowardPlan, type SetType } from "./sets"
  * Built-in progression rules ("double progression"). Pure, so the same logic
  * can be ported to a native app later.
  *
- * - No target weight yet: the heaviest set of the first session becomes the target.
+ * - No target weight yet: the heaviest set of the first session with a rep done becomes the target.
  * - Every prescribed set reaches the top of the rep range at the target weight: add one increment.
- * - Half or more of the prescribed sets miss the bottom of the rep range, two sessions running: drop 10%.
+ * - Half or more of the prescribed sets miss the bottom of the rep range, two sessions running: drop 10%,
+ *   or to the next increment down when 10% is less than one. Never down to no weight at all.
  * - Anything else: hold.
  *
  * Only the sets the plan asks for are judged: warm-ups and drop sets are left out (src/domain/sets.ts).
@@ -49,6 +50,13 @@ export const roundToIncrement = (weight: number, increment: number): number => {
   return Math.round((Math.round(weight / increment) * increment) * 100) / 100
 }
 
+/** The weight 10% lighter, to the nearest increment, but always at least the next one down. */
+const deloaded = (weight: number, increment: number): number => {
+  const nearest = roundToIncrement(weight * DELOAD_FACTOR, increment)
+
+  return nearest < weight ? nearest : roundToIncrement((Math.ceil(weight / increment - 1e-6) - 1) * increment, 0)
+}
+
 export const evaluateProgression = (
   target: ProgressionTarget,
   allSets: ReadonlyArray<LoggedSet>,
@@ -61,7 +69,7 @@ export const evaluateProgression = (
   if (logged.length === 0) return { kind: "none" }
 
   if (target.targetWeight === null) {
-    const heaviest = Math.max(...logged.map((set) => set.weight))
+    const heaviest = Math.max(0, ...logged.map((set) => (set.reps > 0 ? set.weight : 0)))
 
     if (heaviest <= 0) return { kind: "hold", missStreak: 0 }
 
@@ -104,9 +112,9 @@ export const evaluateProgression = (
 
   if (missStreak < MISSES_BEFORE_DELOAD) return { kind: "hold", missStreak }
 
-  const newWeight = Math.max(roundToIncrement(weight * DELOAD_FACTOR, target.increment), 0)
+  const newWeight = deloaded(weight, target.increment)
 
-  if (newWeight >= weight) return { kind: "hold", missStreak: 0 }
+  if (newWeight <= 0) return { kind: "hold", missStreak: 0 }
 
   return {
     kind: "decrease",

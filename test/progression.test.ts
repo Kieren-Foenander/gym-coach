@@ -61,6 +61,33 @@ describe("evaluateProgression", () => {
     })
   })
 
+  it.each([
+    [12.5, 2.5, 10],
+    [10, 2.5, 7.5],
+    [5, 2.5, 2.5],
+    [25, 5, 20],
+    // Between steps, it drops to the step below rather than up to the nearest one.
+    [9, 5, 5],
+  ])("deloads a light weight by a step when a tenth of it is less than one: %s in steps of %s to %s", (targetWeight, increment, newWeight) => {
+    expect(evaluateProgression(target({ targetWeight, increment, missStreak: 1 }), sets(targetWeight, 7, 6, 5))).toMatchObject({
+      kind: "decrease",
+      newWeight,
+      missStreak: 0,
+    })
+  })
+
+  it("never deloads to no weight at all", () => {
+    expect(evaluateProgression(target({ targetWeight: 2.5, missStreak: 1 }), sets(2.5, 7, 6, 5))).toEqual({ kind: "hold", missStreak: 0 })
+    expect(evaluateProgression(target({ targetWeight: 1, missStreak: 1 }), sets(1, 7, 6, 5))).toEqual({ kind: "hold", missStreak: 0 })
+  })
+
+  it("does not take the starting weight from a set where no rep went up", () => {
+    const first = target({ targetWeight: null })
+
+    expect(evaluateProgression(first, [...sets(40, 10), ...sets(60, 0)])).toMatchObject({ kind: "set", newWeight: 40 })
+    expect(evaluateProgression(first, sets(60, 0))).toEqual({ kind: "hold", missStreak: 0 })
+  })
+
   it("clears the miss streak after a session inside the range", () => {
     expect(evaluateProgression(target({ missStreak: 1 }), sets(60, 10, 9, 8))).toEqual({ kind: "hold", missStreak: 0 })
   })
