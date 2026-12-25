@@ -1050,16 +1050,22 @@ export const deleteSet = Effect.fn("deleteSet")(function* (setId: number) {
 export const discardWorkout = Effect.fn("discardWorkout")(function* (workoutId: number) {
   const sql = yield* sqlClient
   const workout = yield* ownedWorkout(workoutId)
-  yield* sql`DELETE FROM workout_sets WHERE workout_id = ${workout.id}`
-  yield* sql`DELETE FROM workout_swaps WHERE workout_id = ${workout.id}`
-  yield* sql`DELETE FROM workout_extras WHERE workout_id = ${workout.id}`
-  yield* sql`DELETE FROM workout_exercise_notes WHERE workout_id = ${workout.id}`
-  yield* sql`DELETE FROM workouts WHERE id = ${workout.id}`
+  yield* atomically([
+    sql`DELETE FROM workout_sets WHERE workout_id = ${workout.id}`,
+    sql`DELETE FROM workout_swaps WHERE workout_id = ${workout.id}`,
+    sql`DELETE FROM workout_extras WHERE workout_id = ${workout.id}`,
+    sql`DELETE FROM workout_exercise_notes WHERE workout_id = ${workout.id}`,
+    sql`DELETE FROM workouts WHERE id = ${workout.id}`,
+  ])
 })
 
 /**
  * Finishes a workout and runs the built-in progression rules over each
  * prescribed exercise. Returns the weight changes it made.
+ *
+ * Everything is worked out first and written as one, so a failure part of the way leaves the
+ * workout in progress and a retry makes every change. Each write asks that the workout is still
+ * in progress, and marking it finished comes last, so of two finishes at once only one writes.
  */
 export const finishWorkout = Effect.fn("finishWorkout")(function* (workoutId: number) {
   const sql = yield* sqlClient
@@ -1077,12 +1083,14 @@ export const finishWorkout = Effect.fn("finishWorkout")(function* (workoutId: nu
   }
 
   const finishedAt = yield* now
-  yield* sql`UPDATE workouts SET finished_at = ${finishedAt} WHERE id = ${workoutId}`
+  const unfinished = sql`EXISTS (SELECT 1 FROM workouts WHERE id = ${workoutId} AND finished_at IS NULL)`
 
-  // A workout an Apple Watch recorded during this one, brought in before this one was finished.
-  yield* sql`UPDATE health_workouts SET workout_id = ${workoutId}
-    WHERE user_id = ${user.id} AND workout_id IS NULL
-      AND started_at < ${finishedAt} AND ended_at > ${detail.workout.startedAt}`
+  const writes = [
+    // A workout an Apple Watch recorded during this one, brought in before this one was finished.
+    sql`UPDATE health_workouts SET workout_id = ${workoutId}
+      WHERE user_id = ${user.id} AND workout_id IS NULL
+        AND started_at < ${finishedAt} AND ended_at > ${detail.workout.startedAt} AND ${unfinished}`,
+  ]
 
   for (const exercise of detail.exercises) {
     const target = exercise.target
@@ -1096,23 +1104,23 @@ export const finishWorkout = Effect.fn("finishWorkout")(function* (workoutId: nu
 
     if (decision.kind === "hold") {
       if (decision.missStreak !== target.missStreak) {
-        yield* sql`UPDATE plan_exercises SET miss_streak = ${decision.missStreak} WHERE id = ${target.id}`
+        writes.push(sql`UPDATE plan_exercises SET miss_streak = ${decision.missStreak} WHERE id = ${target.id} AND ${unfinished}`)
       }
 
       continue
     }
 
-    yield* sql`UPDATE plan_exercises SET target_weight = ${decision.newWeight}, miss_streak = ${decision.missStreak}
-      WHERE id = ${target.id}`
-    yield* recordAdjustment({
-      exerciseId: exercise.exerciseId,
-      workoutId,
-      source: "rule",
-      oldWeight: target.targetWeight,
-      newWeight: decision.newWeight,
-      reason: decision.reason,
-    })
+    writes.push(
+      sql`UPDATE plan_exercises SET target_weight = ${decision.newWeight}, miss_streak = ${decision.missStreak}
+        WHERE id = ${target.id} AND ${unfinished}`,
+      sql`INSERT INTO adjustments (user_id, exercise_id, workout_id, source, old_weight, new_weight, reason, created_at)
+        SELECT ${user.id}, ${exercise.exerciseId}, ${workoutId}, ${"rule"}, ${target.targetWeight},
+          ${decision.newWeight}, ${decision.reason}, ${finishedAt}
+        WHERE ${unfinished}`,
+    )
   }
+
+  yield* atomically([...writes, sql`UPDATE workouts SET finished_at = ${finishedAt} WHERE id = ${workoutId} AND finished_at IS NULL`])
 
   return { discarded: false, adjustments: yield* adjustmentsWhere({ workoutId, limit: 50 }) }
 })
