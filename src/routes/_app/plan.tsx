@@ -15,6 +15,7 @@ import {
   useAction,
 } from "~/components/ui"
 import { isCardio } from "~/domain/catalog"
+import { isLinkedToPrevious, supersetName } from "~/domain/supersets"
 import { PLAN_TEMPLATES } from "~/domain/templates"
 import { formatPrescription, formatWeight } from "~/format"
 import {
@@ -30,7 +31,7 @@ import {
 } from "~/functions/api"
 import type { Direction } from "~/domain/schema"
 import type { PlanExercise } from "~/server/repo"
-import { testIds } from "~/domain/test-ids"
+import { testIds, TOGGLE_STATES } from "~/domain/test-ids"
 
 export const Route = createFileRoute("/_app/plan")({
   loader: () => getPlan(),
@@ -80,7 +81,7 @@ function PlanPage() {
             <h2 className="display text-3xl">{plan.name}</h2>
             {plan.description ? <p className="pt-1 text-muted">{plan.description}</p> : null}
             <p className="pt-1 text-sm text-faint">
-              {reordering ? "Use the arrows to move days and exercises." : "Tap an exercise to change it."}
+              {reordering ? "Use the arrows to move days and exercises. A superset moves as one." : "Tap an exercise to change it."}
             </p>
           </div>
 
@@ -131,9 +132,15 @@ function PlanPage() {
                       <button
                         type="button"
                         className="flex min-h-14 w-full items-center justify-between gap-3 py-2 text-left"
+                        data-testid={testIds.plan.exercise(exercise.exerciseName)}
                         onClick={() => setEditing({ mode: "edit", exercise })}
                       >
                         <span className="min-w-0">
+                          {exercise.superset === null ? null : (
+                            <span className="eyebrow block text-xs text-accent" data-testid={testIds.plan.superset} data-value={exercise.superset}>
+                              {supersetName(exercise.superset)}
+                            </span>
+                          )}
                           <span className="block truncate font-semibold">{exercise.exerciseName}</span>
                           <span className="tabular block text-sm text-muted">
                             {formatPrescription(exercise, user.unit)}
@@ -180,7 +187,12 @@ function PlanPage() {
 
       {editing?.mode === "edit" ? (
         <Sheet title={editing.exercise.exerciseName} onClose={close}>
-          <ExerciseForm exercise={editing.exercise} unit={user.unit} onDone={close} />
+          <ExerciseForm
+            exercise={editing.exercise}
+            day={plan?.days.find((day) => day.id === editing.exercise.planDayId)?.exercises}
+            unit={user.unit}
+            onDone={close}
+          />
         </Sheet>
       ) : null}
       {editing?.mode === "add" ? (
@@ -310,6 +322,8 @@ function DayForm({ onDone }: { readonly onDone: () => void }) {
 
 interface ExerciseFormProps {
   readonly exercise?: PlanExercise
+  /** The day the exercise being changed is on, to offer a superset with the one before it. */
+  readonly day?: ReadonlyArray<PlanExercise> | undefined
   readonly planDayId?: number
   /** Exercises already on the day being added to. */
   readonly taken?: ReadonlyArray<string>
@@ -317,7 +331,7 @@ interface ExerciseFormProps {
   readonly onDone: () => void
 }
 
-function ExerciseForm({ exercise, planDayId, taken = [], unit, onDone }: ExerciseFormProps) {
+function ExerciseForm({ exercise, day = [], planDayId, taken = [], unit, onDone }: ExerciseFormProps) {
   const { act, pending, error } = useAction()
   const [formError, setFormError] = useState<string | null>(null)
   const [name, setName] = useState(exercise?.exerciseName ?? "")
@@ -333,6 +347,11 @@ function ExerciseForm({ exercise, planDayId, taken = [], unit, onDone }: Exercis
   const [rest, setRest] = useState(String(exercise?.restSeconds ?? 120))
   const [notes, setNotes] = useState(exercise?.notes ?? "")
   const [autoProgress, setAutoProgress] = useState(exercise?.autoProgress ?? true)
+
+  const place = day.findIndex((item) => item.id === exercise?.id)
+  const previous = day[place - 1]
+  const linked = isLinkedToPrevious(day, place)
+  const [superset, setSuperset] = useState(linked)
 
   // Cardio has rounds and a rest between them. What to aim for goes in the notes.
   const cardio = isCardio(name)
@@ -374,8 +393,11 @@ function ExerciseForm({ exercise, planDayId, taken = [], unit, onDone }: Exercis
     }
 
     void act(async () => {
-      if (exercise) await updatePlanExercise({ data: { planExerciseId: exercise.id, changes } })
-      else if (planDayId !== undefined) {
+      if (exercise) {
+        const linking = superset === linked ? {} : { supersetWithPrevious: superset }
+
+        await updatePlanExercise({ data: { planExerciseId: exercise.id, changes: { ...changes, ...linking } } })
+      } else if (planDayId !== undefined) {
         await addPlanExercise({ data: { planDayId, exercise: { exercise: name, ...changes } } })
       }
 
@@ -470,8 +492,24 @@ function ExerciseForm({ exercise, planDayId, taken = [], unit, onDone }: Exercis
       <Field label={cardio ? "Target, such as 20 min easy" : "Notes"}>
         <TextArea rows={2} maxLength={500} value={notes} onChange={(event) => setNotes(event.target.value)} />
       </Field>
+      {previous ? (
+        <label className="flex min-h-12 items-center justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block">Superset with {previous.exerciseName}</span>
+            <span className="block text-sm text-muted">Done back to back, with one rest after both</span>
+          </span>
+          <input
+            type="checkbox"
+            className="size-6 shrink-0 accent-accent"
+            data-testid={testIds.plan.supersetSwitch}
+            data-state={superset ? TOGGLE_STATES.on : TOGGLE_STATES.off}
+            checked={superset}
+            onChange={(event) => setSuperset(event.target.checked)}
+          />
+        </label>
+      ) : null}
       <ErrorNote message={formError ?? error} />
-      <Button type="submit" variant="primary" className="w-full" disabled={pending}>
+      <Button type="submit" variant="primary" className="w-full" disabled={pending} data-testid={testIds.plan.saveExercise}>
         {exercise ? "Save" : "Add exercise"}
       </Button>
       {exercise ? (

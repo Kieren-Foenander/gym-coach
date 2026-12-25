@@ -19,12 +19,100 @@
       "null"
     ]
   },
+  "createGoal": {
+    "fields": {
+      "current": {
+        "kinds": [
+          "null"
+        ],
+        "fields": {
+          "date": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          },
+          "value": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          }
+        }
+      },
+      "direction": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "distance": {
+        "kinds": [
+          "null",
+          "number"
+        ]
+      },
+      "exerciseName": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "id": {
+        "kinds": [
+          "number"
+        ]
+      },
+      "metric": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "start": {
+        "kinds": [
+          "null"
+        ],
+        "fields": {
+          "date": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          },
+          "value": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          }
+        }
+      },
+      "startDay": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "target": {
+        "kinds": [
+          "number"
+        ]
+      },
+      "targetDay": {
+        "kinds": [
+          "string"
+        ]
+      }
+    }
+  },
   "deleteCoachNote": {
     "kinds": [
       "null"
     ]
   },
   "deleteFood": {
+    "kinds": [
+      "null"
+    ]
+  },
+  "deleteGoal": {
     "kinds": [
       "null"
     ]
@@ -215,6 +303,92 @@
           ]
         },
         "name": {
+          "kinds": [
+            "string"
+          ]
+        }
+      }
+    }
+  },
+  "getGoals": {
+    "array": true,
+    "items": {
+      "fields": {
+        "current": {
+          "kinds": [
+            "null"
+          ],
+          "fields": {
+            "date": {
+              "kinds": [
+                "null",
+                "number"
+              ]
+            },
+            "value": {
+              "kinds": [
+                "null",
+                "number"
+              ]
+            }
+          }
+        },
+        "direction": {
+          "kinds": [
+            "string"
+          ]
+        },
+        "distance": {
+          "kinds": [
+            "null",
+            "number"
+          ]
+        },
+        "exerciseName": {
+          "kinds": [
+            "string"
+          ]
+        },
+        "id": {
+          "kinds": [
+            "number"
+          ]
+        },
+        "metric": {
+          "kinds": [
+            "string"
+          ]
+        },
+        "start": {
+          "kinds": [
+            "null"
+          ],
+          "fields": {
+            "date": {
+              "kinds": [
+                "null",
+                "number"
+              ]
+            },
+            "value": {
+              "kinds": [
+                "null",
+                "number"
+              ]
+            }
+          }
+        },
+        "startDay": {
+          "kinds": [
+            "string"
+          ]
+        },
+        "target": {
+          "kinds": [
+            "number"
+          ]
+        },
+        "targetDay": {
           "kinds": [
             "string"
           ]
@@ -948,6 +1122,11 @@
                       "number"
                     ]
                   },
+                  "superset": {
+                    "kinds": [
+                      "null"
+                    ]
+                  },
                   "targetWeight": {
                     "kinds": [
                       "null"
@@ -1306,6 +1485,12 @@
                               "number"
                             ]
                           },
+                          "superset": {
+                            "kinds": [
+                              "null",
+                              "number"
+                            ]
+                          },
                           "targetWeight": {
                             "kinds": [
                               "null",
@@ -1454,6 +1639,11 @@
                       "number"
                     ]
                   },
+                  "type": {
+                    "kinds": [
+                      "string"
+                    ]
+                  },
                   "weight": {
                     "kinds": [
                       "number"
@@ -1509,6 +1699,11 @@
                   "setNumber": {
                     "kinds": [
                       "number"
+                    ]
+                  },
+                  "type": {
+                    "kinds": [
+                      "string"
                     ]
                   },
                   "weight": {
@@ -1609,6 +1804,12 @@
                   ]
                 },
                 "sets": {
+                  "kinds": [
+                    "null",
+                    "number"
+                  ]
+                },
+                "superset": {
                   "kinds": [
                     "null",
                     "number"
@@ -2057,6 +2258,89 @@
         ]
       },
       "source": {
+        "kinds": [
+          "string"
+        ]
+      }
+    }
+  },
+  "updateGoal": {
+    "fields": {
+      "current": {
+        "kinds": [
+          "null"
+        ],
+        "fields": {
+          "date": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          },
+          "value": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          }
+        }
+      },
+      "direction": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "distance": {
+        "kinds": [
+          "null",
+          "number"
+        ]
+      },
+      "exerciseName": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "id": {
+        "kinds": [
+          "number"
+        ]
+      },
+      "metric": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "start": {
+        "kinds": [
+          "null"
+        ],
+        "fields": {
+          "date": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          },
+          "value": {
+            "kinds": [
+              "null",
+              "number"
+            ]
+          }
+        }
+      },
+      "startDay": {
+        "kinds": [
+          "string"
+        ]
+      },
+      "target": {
+        "kinds": [
+          "number"
+        ]
+      },
+      "targetDay": {
         "kinds": [
           "string"
         ]

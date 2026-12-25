@@ -6,6 +6,7 @@ import { catalogBySlug } from "~/domain/catalog"
 import { demoFor, RENDERED_SLUGS } from "~/domain/demos"
 import { PLAN_TEMPLATES } from "~/domain/templates"
 import { Invalid, NotFound, type DomainError } from "./errors"
+import * as Goals from "./goals"
 import * as Health from "./health"
 import * as Minis from "./minis"
 import * as Nutrition from "./nutrition"
@@ -123,6 +124,12 @@ export const Calls = {
   // body
   logMeasurement: define(CallInputs.logMeasurement, (data) => Repo.logMeasurement(data)),
   deleteMeasurement: define(CallInputs.deleteMeasurement, (data) => Repo.deleteMeasurement(data.measurementId)),
+
+  // goals
+  getGoals: define(CallInputs.getGoals, () => Goals.listGoals()),
+  createGoal: define(CallInputs.createGoal, (data) => Goals.createGoal(data.day, data.goal)),
+  updateGoal: define(CallInputs.updateGoal, (data) => Goals.updateGoal(data.goalId, data.day, data.changes)),
+  deleteGoal: define(CallInputs.deleteGoal, (data) => Goals.deleteGoal(data.goalId)),
 
   // food
   getNutrition: define(CallInputs.getNutrition, (data) => Nutrition.getNutrition(data.from, data.to)),

@@ -16,6 +16,7 @@ import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppCalendarRouteImport } from './routes/_app/calendar'
 import { Route as AppHistoryRouteImport } from './routes/_app/history'
 import { Route as AppMinisRouteImport } from './routes/_app/minis'
+import { Route as AppGoalsRouteImport } from './routes/_app/goals'
 import { Route as AppNutritionRouteImport } from './routes/_app/nutrition'
 import { Route as AppPlanRouteImport } from './routes/_app/plan'
 import { Route as AppExerciseExerciseIdRouteImport } from './routes/_app/exercise.$exerciseId'
@@ -59,6 +60,11 @@ const AppHistoryRoute = AppHistoryRouteImport.update({
 const AppMinisRoute = AppMinisRouteImport.update({
   id: '/minis',
   path: '/minis',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppGoalsRoute = AppGoalsRouteImport.update({
+  id: '/goals',
+  path: '/goals',
   getParentRoute: () => AppRoute,
 } as any)
 const AppNutritionRoute = AppNutritionRouteImport.update({
@@ -119,6 +125,7 @@ export interface FileRoutesByFullPath {
   '/calendar': typeof AppCalendarRoute
   '/history': typeof AppHistoryRoute
   '/minis': typeof AppMinisRoute
+  '/goals': typeof AppGoalsRoute
   '/nutrition': typeof AppNutritionRoute
   '/plan': typeof AppPlanRoute
   '/exercise/$exerciseId': typeof AppExerciseExerciseIdRoute
@@ -136,6 +143,7 @@ export interface FileRoutesByTo {
   '/calendar': typeof AppCalendarRoute
   '/history': typeof AppHistoryRoute
   '/minis': typeof AppMinisRoute
+  '/goals': typeof AppGoalsRoute
   '/nutrition': typeof AppNutritionRoute
   '/plan': typeof AppPlanRoute
   '/': typeof AppIndexRoute
@@ -156,6 +164,7 @@ export interface FileRoutesById {
   '/_app/calendar': typeof AppCalendarRoute
   '/_app/history': typeof AppHistoryRoute
   '/_app/minis': typeof AppMinisRoute
+  '/_app/goals': typeof AppGoalsRoute
   '/_app/nutrition': typeof AppNutritionRoute
   '/_app/plan': typeof AppPlanRoute
   '/_app/': typeof AppIndexRoute
@@ -177,6 +186,7 @@ export interface FileRouteTypes {
     | '/calendar'
     | '/history'
     | '/minis'
+    | '/goals'
     | '/nutrition'
     | '/plan'
     | '/exercise/$exerciseId'
@@ -194,6 +204,7 @@ export interface FileRouteTypes {
     | '/calendar'
     | '/history'
     | '/minis'
+    | '/goals'
     | '/nutrition'
     | '/plan'
     | '/'
@@ -213,6 +224,7 @@ export interface FileRouteTypes {
     | '/_app/calendar'
     | '/_app/history'
     | '/_app/minis'
+    | '/_app/goals'
     | '/_app/nutrition'
     | '/_app/plan'
     | '/_app/'
@@ -281,6 +293,13 @@ declare module '@tanstack/react-router' {
       path: '/minis'
       fullPath: '/minis'
       preLoaderRoute: typeof AppMinisRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/goals': {
+      id: '/_app/goals'
+      path: '/goals'
+      fullPath: '/goals'
+      preLoaderRoute: typeof AppGoalsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/nutrition': {
@@ -360,6 +379,7 @@ interface AppRouteChildren {
   AppCalendarRoute: typeof AppCalendarRoute
   AppHistoryRoute: typeof AppHistoryRoute
   AppMinisRoute: typeof AppMinisRoute
+  AppGoalsRoute: typeof AppGoalsRoute
   AppNutritionRoute: typeof AppNutritionRoute
   AppPlanRoute: typeof AppPlanRoute
   AppIndexRoute: typeof AppIndexRoute
@@ -377,6 +397,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppCalendarRoute: AppCalendarRoute,
   AppHistoryRoute: AppHistoryRoute,
   AppMinisRoute: AppMinisRoute,
+  AppGoalsRoute: AppGoalsRoute,
   AppNutritionRoute: AppNutritionRoute,
   AppPlanRoute: AppPlanRoute,
   AppIndexRoute: AppIndexRoute,

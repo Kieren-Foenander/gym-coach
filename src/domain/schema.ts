@@ -1,8 +1,10 @@
 import { Schema } from "effect"
 import { HEALTH_BODY_KINDS, HEALTH_IMPORT_LIMITS, HEALTH_METRICS, HEALTH_VALUE_LIMITS } from "./health"
 import { isDay } from "./days"
+import { GOAL_DIRECTIONS, GOAL_METRICS, MAX_GOAL_TARGET } from "./goals"
 import { exerciseKey, isPushEndpoint, isTimeZone, MINI_LIMITS, MINI_UNITS } from "./minis"
 import { FOOD_LIMITS, TARGET_LIMITS } from "./nutrition"
+import { SET_TYPES } from "./sets"
 import { MAX_STREAK_GOALS, MAX_WEEKLY_TARGET, STREAK_ACTIVITIES, STREAK_PERIODS } from "./streaks"
 import { MEASUREMENT_KINDS } from "./units"
 
@@ -57,6 +59,13 @@ export const ProfilePatch = Schema.Struct({
 
 export type ProfilePatch = typeof ProfilePatch.Type
 
+const SupersetWithPrevious = Schema.optional(
+  Schema.Boolean.annotate({
+    description:
+      "true puts it in a superset with the exercise before it on the day: done back to back, with one rest after the round. Link three or more in a row for a circuit. The first exercise of a day has none before it.",
+  }),
+)
+
 /** The prescription for one exercise on one day of a plan. */
 export const ExercisePrescription = Schema.Struct({
   exercise: Name,
@@ -69,6 +78,7 @@ export const ExercisePrescription = Schema.Struct({
   restSeconds: Schema.optional(Int(0, 900)),
   notes: Schema.optional(Text(500)),
   autoProgress: Schema.optional(Schema.Boolean),
+  supersetWithPrevious: SupersetWithPrevious,
 })
 
 export type ExercisePrescription = typeof ExercisePrescription.Type
@@ -92,6 +102,7 @@ export const PlanExercisePatch = Schema.Struct({
   restSeconds: Schema.optional(Int(0, 900)),
   notes: Schema.optional(Text(500)),
   autoProgress: Schema.optional(Schema.Boolean),
+  supersetWithPrevious: SupersetWithPrevious,
 })
 
 export type PlanExercisePatch = typeof PlanExercisePatch.Type
@@ -105,6 +116,13 @@ export const SetInput = Schema.Struct({
   distance: Schema.optional(Schema.NullOr(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1000 })))),
   /** Something to remember about this set, such as "left knee twinged". Empty or left out means none. */
   note: Schema.optional(Text(200)),
+  /** Left out it is a working set, or the type a changed set already has: builds from before set types never send one. */
+  type: Schema.optional(
+    Schema.Literals(SET_TYPES).annotate({
+      description:
+        "working (the default), warmup (left out of volume, progress, personal bests and the progression rule), drop (a lighter set straight after another; counts in volume but is extra to the plan's sets) or failure (a working set taken until no more reps were possible).",
+    }),
+  ),
 })
 
 export type SetInput = typeof SetInput.Type
@@ -199,6 +217,44 @@ export const HealthImport = Schema.Struct({
 })
 
 export type HealthImport = typeof HealthImport.Type
+
+// ---------------------------------------------------------------- goals
+
+const GoalTarget = Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: MAX_GOAL_TARGET })).annotate({
+  description: "In the profile's weight unit for a lift or bodyweight, percent for bodyFat, cm (kg users) or inches (lb users) for a tape measurement, seconds for cardioTime.",
+})
+
+const GoalDay = describedDay("The day to reach it by, as YYYY-MM-DD. After today.")
+
+const GoalDirection = Schema.Literals(GOAL_DIRECTIONS).annotate({
+  description:
+    "For a body measurement only: whether it should go up or down to the target. Without it, a new goal goes toward the target from the latest measurement, so it is needed when none was logged in the last 90 days.",
+})
+
+/** A goal with a target and a date. src/domain/goals.ts says how each metric is read from the log. */
+export const GoalInput = Schema.Struct({
+  metric: Schema.Literals(GOAL_METRICS).annotate({
+    description:
+      "oneRepMax: best estimated one-rep max on an exercise. topSet: heaviest weight on an exercise. cardioTime: fastest time over a distance on a cardio exercise. The rest are body measurements, where weight is bodyweight.",
+  }),
+  direction: Schema.optional(GoalDirection),
+  exercise: Schema.optional(Name),
+  distance: Schema.optional(
+    Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 1000 })).annotate({ description: "For cardioTime only: km for kg users, miles for lb users." }),
+  ),
+  target: GoalTarget,
+  targetDay: GoalDay,
+})
+
+export type GoalInput = typeof GoalInput.Type
+
+export const GoalPatch = Schema.Struct({
+  target: Schema.optional(GoalTarget),
+  targetDay: Schema.optional(GoalDay),
+  direction: Schema.optional(GoalDirection),
+})
+
+export type GoalPatch = typeof GoalPatch.Type
 
 // ---------------------------------------------------------------- mini workouts
 
