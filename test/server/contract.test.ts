@@ -167,7 +167,7 @@ const STEPS = {
 
   logFood: () => record("logFood", { day: DAY, food: { description: "Oats with whey", calories: 520, protein: 42, carbs: 60, fat: 12 } }),
   updateFood: async () => record("updateFood", { foodId: await foodId(), food: { description: "Oats with whey and banana", calories: 610 } }),
-  getNutrition: () => record("getNutrition", { from: "2026-11-12", to: DAY }),
+  getNutrition: () => record("getNutrition", { from: shiftDay(DAY, -7), to: DAY }),
   deleteFood: async () => record("deleteFood", { foodId: await foodId() }),
 
   importHealth: () =>
