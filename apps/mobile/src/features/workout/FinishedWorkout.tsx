@@ -1,12 +1,14 @@
 import { StackActions, useNavigation } from "@react-navigation/native"
 import { Pressable, View } from "react-native"
 import { isCardio } from "~/domain/catalog"
+import { setTypeOf, totalsOf } from "~/domain/sets"
 import type { Unit } from "~/domain/units"
-import { formatCompact, formatDay, formatSet } from "~/format"
+import { formatCompact, formatDay, formatTypedSet } from "~/format"
 import type { WorkoutDetail } from "~/server/repo"
 import { TrophyIcon } from "@/components/icons"
 import { BackLink, Button, Card, Display, Divider, Eyebrow, Screen, SectionTitle, Stat, Text } from "@/components/ui"
 import { Direction } from "@/features/today/TodayScreen"
+import { cn } from "@/lib/cn"
 import { colors } from "@/theme"
 
 interface FinishedWorkoutProps {
@@ -21,8 +23,7 @@ export function FinishedWorkout({ detail, unit }: FinishedWorkoutProps) {
   // Missing from screens cached by a build from before Apple Health.
   const health = detail.health ?? null
   const minutes = workout.finishedAt === null ? 0 : Math.round((workout.finishedAt - workout.startedAt) / 60000)
-  const allSets = exercises.flatMap((exercise) => exercise.sets)
-  const volume = allSets.reduce((total, set) => total + set.weight * set.reps, 0)
+  const totals = totalsOf(exercises.flatMap((exercise) => exercise.sets))
 
   return (
     <Screen>
@@ -36,8 +37,8 @@ export function FinishedWorkout({ detail, unit }: FinishedWorkoutProps) {
 
       <View className="flex-row gap-2">
         <Stat label="Minutes" value={minutes > 0 ? minutes : "–"} />
-        <Stat label="Sets" value={allSets.length} />
-        <Stat label="Lifted" value={formatCompact(volume)} unit={unit} />
+        <Stat label="Sets" value={totals.sets} />
+        <Stat label="Lifted" value={formatCompact(totals.volume)} unit={unit} />
       </View>
 
       {health ? (
@@ -99,15 +100,17 @@ export function FinishedWorkout({ detail, unit }: FinishedWorkoutProps) {
             <View className="flex-row flex-wrap items-center gap-1.5 pt-2">
               {exercise.sets.map((set) => (
                 <View key={set.id} className="rounded-lg bg-raised px-2 py-1">
-                  <Text className="text-sm font-semibold tabular-nums">{formatSet(set, unit)}</Text>
+                  <Text className={cn("text-sm font-semibold tabular-nums", setTypeOf(set) === "warmup" && "text-faint")}>
+                    {formatTypedSet(set, unit)}
+                  </Text>
                 </View>
               ))}
               {isCardio(exercise.exerciseName) ? null : <Text className="pl-1 text-sm text-faint">{unit}</Text>}
             </View>
-            {exercise.sets.map((set, index) =>
+            {exercise.sets.map((set) =>
               set.note === "" ? null : (
                 <Text key={set.id} className="pt-1 text-sm text-muted">
-                  Set {index + 1}: {set.note}
+                  {formatTypedSet(set, unit)}: {set.note}
                 </Text>
               ),
             )}

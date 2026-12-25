@@ -4,6 +4,29 @@ import { exerciseStates, skippedSetCount, workoutFocus, type FocusExercise } fro
 const planned = (sets: number, logged = 0, latest: number | null = null): FocusExercise => ({ planned: sets, logged, latest })
 const added = (logged = 0, latest: number | null = null): FocusExercise => ({ planned: 0, logged, latest })
 
+const inSuperset = (exercise: FocusExercise, superset = 1): FocusExercise => ({ ...exercise, superset })
+
+describe("workoutFocus in a superset", () => {
+  it("takes turns through the superset, then goes back to its first exercise", () => {
+    const day = (first: FocusExercise, second: FocusExercise) => workoutFocus([inSuperset(first), inSuperset(second), planned(3)])
+
+    expect(day(planned(3, 1, 1), planned(3))).toEqual({ current: 1, skipped: new Set() })
+    expect(day(planned(3, 1, 1), planned(3, 1, 2))).toEqual({ current: 0, skipped: new Set() })
+    expect(day(planned(3, 2, 3), planned(3, 1, 2))).toEqual({ current: 1, skipped: new Set() })
+  })
+
+  it("finishes an exercise with more sets alone, then leaves the superset", () => {
+    expect(workoutFocus([inSuperset(planned(2, 2, 3)), inSuperset(planned(3, 2, 4)), planned(3)]).current).toBe(1)
+    expect(workoutFocus([inSuperset(planned(2, 2, 3)), inSuperset(planned(3, 3, 5)), planned(3)]).current).toBe(2)
+  })
+
+  it("skips the whole superset when another exercise is started part-way", () => {
+    const focus = workoutFocus([inSuperset(planned(3, 1, 1)), inSuperset(planned(3, 1, 2)), planned(3, 1, 3)])
+
+    expect(focus).toEqual({ current: 2, skipped: new Set([0, 1]) })
+  })
+})
+
 describe("workoutFocus", () => {
   it("starts on the first planned exercise", () => {
     expect(workoutFocus([planned(3), planned(3)])).toEqual({ current: 0, skipped: new Set() })

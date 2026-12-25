@@ -30,6 +30,7 @@ import {
   type MiniUnit,
 } from "~/domain/minis"
 import { MiniSettingsInput, MiniTargetInput, type PushSubscriptionInput } from "~/domain/schema"
+import { atomically } from "./atomically"
 import { Invalid, NotFound } from "./errors"
 import {
   dispatchPush,
@@ -79,21 +80,6 @@ const ATTEMPTS = 5
 interface Won {
   readonly miniRevision: number
 }
-
-/**
- * Runs statements as one: all of them or none, with nothing else in between. D1 cannot hold a
- * transaction open, but runs a batch atomically; the tests' SQLite runs them in a transaction.
- */
-const atomically = <A>(statements: ReadonlyArray<Statement.Statement<A>>) =>
-  Effect.gen(function* () {
-    const d1 = yield* Effect.serviceOption(D1Client.D1Client)
-
-    if (Option.isSome(d1)) return yield* d1.value.batch(statements)
-
-    const sql = yield* SqlClient.SqlClient
-
-    return yield* sql.withTransaction(Effect.forEach(statements, (statement) => statement))
-  })
 
 /** Runs three reads as one, so they all see the database as it was at one moment. */
 const readTogether = <A, B, C>(a: Statement.Statement<A>, b: Statement.Statement<B>, c: Statement.Statement<C>) =>

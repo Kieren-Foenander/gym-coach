@@ -126,8 +126,8 @@ To act on it, ask an agent connected to the server to call `list_feedback`, fix 
 When you finish a workout, each exercise with automatic adjustment on is checked (`src/domain/progression.ts`):
 
 - Every prescribed set at the top of the rep range: add one increment.
-- Half or more of the sets below the bottom of the range, two sessions running: drop 10%.
-- No target yet: the heaviest set of the first session becomes the target.
+- Half or more of the sets below the bottom of the range, two sessions running: drop 10%, or to the next increment down when 10% is less than one. It never drops to no weight at all.
+- No target yet: the heaviest set of the first session with a rep done becomes the target.
 
 Claude's changes go on top of that. Every change, from the rule or from Claude, is listed on the home screen with its reason.
 

@@ -9,6 +9,16 @@ export const MEASUREMENT_KINDS = ["weight", "bodyFat", "waist", "chest", "hips",
 
 export type MeasurementKind = (typeof MEASUREMENT_KINDS)[number]
 
+export const MEASUREMENT_LABELS: Record<MeasurementKind, string> = {
+  weight: "Bodyweight",
+  bodyFat: "Body fat",
+  waist: "Waist",
+  chest: "Chest",
+  hips: "Hips",
+  arm: "Arm",
+  thigh: "Thigh",
+}
+
 /** Cardio distance is in km alongside kg and miles alongside lb. */
 export const distanceUnit = (unit: Unit) => (unit === "kg" ? "km" : "mi")
 
