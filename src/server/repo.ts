@@ -216,6 +216,12 @@ const checkSupersetLinks = (exercises: ReadonlyArray<ExercisePrescription>) =>
 /** Whether a workout_sets row counts in totals, charts and bests: anything but a warm-up (countsInTotals in src/domain/sets.ts). */
 const COUNTED = `s.set_type != 'warmup'`
 
+/**
+ * Whether a workout_sets row says anything about what the user can lift, for charts, bests and goals. A weight
+ * no rep went up with does not. Cardio and timed carries have no reps either, but a weight of 0, a time or a distance.
+ */
+const PERFORMED = `(s.reps > 0 OR s.weight = 0 OR s.duration_seconds > 0 OR s.distance > 0)`
+
 const checkRepRange = (repMin: number, repMax: number) =>
   repMin > repMax
     ? Effect.fail(new Invalid({ reason: `Rep range ${repMin}-${repMax} is upside down` }))
@@ -734,7 +740,7 @@ const recordExerciseIds = Effect.fn("recordExerciseIds")(function* (workout: Wor
       MAX(CASE WHEN w.started_at < ${workout.startedAt}
         THEN s.weight * (1 + CASE WHEN s.reps > 1 THEN s.reps / 30.0 ELSE 0 END) END) AS before
     FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
-    WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND ${sql.unsafe(COUNTED)}
+    WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND ${sql.unsafe(COUNTED)} AND ${sql.unsafe(PERFORMED)}
       AND s.exercise_id IN (SELECT exercise_id FROM workout_sets WHERE workout_id = ${workout.id})
     GROUP BY s.exercise_id`
 
@@ -1355,7 +1361,7 @@ const progressPoints = Effect.fn("progressPoints")(function* (exerciseId: number
     SELECT w.id AS workout_id, w.started_at, s.weight, s.reps, s.duration_seconds, s.distance
     FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
     WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND s.exercise_id = ${exerciseId}
-      AND ${sql.unsafe(COUNTED)}
+      AND ${sql.unsafe(COUNTED)} AND ${sql.unsafe(PERFORMED)}
     ORDER BY w.started_at, s.id`
 
   const points = new Map<number, ProgressPoint>()
