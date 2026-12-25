@@ -1,5 +1,6 @@
 import { Clock, Context, Effect, Option, Schema } from "effect"
 import { SqlClient } from "effect/sql"
+import type { Fragment } from "effect/sql/Statement"
 import { catalogByName, isCardio, muscleGroupFor, type KnownExercise } from "~/domain/catalog"
 import {
   estimateOneRepMax,
@@ -328,8 +329,9 @@ export const getActivePlan = Effect.fn("getActivePlan")(function* () {
   } satisfies Plan
 })
 
-const insertPlanExercise = Effect.fn("insertPlanExercise")(function* (
-  planDayId: number,
+/** The statement that adds an exercise to a plan day, for the caller to run on its own or with others. Makes the exercise if it is new. */
+const planExerciseInsert = Effect.fn("planExerciseInsert")(function* (
+  planDayId: Fragment,
   position: number,
   input: ExercisePrescription,
   superset: SupersetGroup = null,
@@ -339,7 +341,7 @@ const insertPlanExercise = Effect.fn("insertPlanExercise")(function* (
   yield* checkRepRange(input.repMin, input.repMax)
   const exerciseId = yield* ensureExercise(input.exercise, input.muscleGroup ?? "")
 
-  const rows = yield* sql<{ id: number }>`
+  return sql<{ id: number }>`
     INSERT INTO plan_exercises
       (plan_day_id, exercise_id, position, sets, rep_min, rep_max, target_weight, increment, rest_seconds, notes, auto_progress,
         superset_group)
@@ -347,11 +349,12 @@ const insertPlanExercise = Effect.fn("insertPlanExercise")(function* (
       ${input.targetWeight ?? null}, ${input.increment ?? defaultIncrement(user.unit)}, ${input.restSeconds ?? 120},
       ${input.notes ?? ""}, ${input.autoProgress === false || isCardio(input.exercise) ? 0 : 1}, ${superset})
     RETURNING id`
-
-  return rows[0]!.id
 })
 
-/** Creates a plan and makes it the active one. The previous active plan is archived, not deleted. */
+/**
+ * Creates a plan and makes it the active one. The previous active plan is archived, not deleted.
+ * It is all one write, so a failure leaves the previous plan active and no part of the new one.
+ */
 export const createPlan = Effect.fn("createPlan")(function* (input: PlanInput, source: "user" | "ai") {
   const sql = yield* sqlClient
   const user = yield* CurrentUser
@@ -362,25 +365,28 @@ export const createPlan = Effect.fn("createPlan")(function* (input: PlanInput, s
     yield* checkSupersetLinks(day.exercises)
   }
 
-  yield* sql`UPDATE plans SET status = 'archived' WHERE user_id = ${user.id} AND status = 'active'`
+  // Statements written together cannot pass ids on, so each finds its parent: a new row has the highest id.
+  const planId = sql`(SELECT MAX(id) FROM plans WHERE user_id = ${user.id})`
 
-  const plans = yield* sql<{ id: number }>`
-    INSERT INTO plans (user_id, name, description, source, created_at)
-    VALUES (${user.id}, ${input.name}, ${input.description ?? ""}, ${source}, ${yield* now})
-    RETURNING id`
-
-  const planId = plans[0]!.id
+  const writes = [
+    sql<{ id: number }>`UPDATE plans SET status = 'archived' WHERE user_id = ${user.id} AND status = 'active'`,
+    sql<{ id: number }>`
+      INSERT INTO plans (user_id, name, description, source, created_at)
+      VALUES (${user.id}, ${input.name}, ${input.description ?? ""}, ${source}, ${yield* now})`,
+  ]
 
   for (const [dayIndex, day] of input.days.entries()) {
-    const days = yield* sql<{ id: number }>`
-      INSERT INTO plan_days (plan_id, position, name) VALUES (${planId}, ${dayIndex}, ${day.name}) RETURNING id`
+    writes.push(sql`INSERT INTO plan_days (plan_id, position, name) VALUES (${planId}, ${dayIndex}, ${day.name})`)
 
+    const planDayId = sql`(SELECT id FROM plan_days WHERE plan_id = ${planId} AND position = ${dayIndex})`
     const supersets = supersetsFromLinks(day.exercises.map((exercise) => exercise.supersetWithPrevious === true))
 
     for (const [index, exercise] of day.exercises.entries()) {
-      yield* insertPlanExercise(days[0]!.id, index, exercise, supersets[index])
+      writes.push(yield* planExerciseInsert(planDayId, index, exercise, supersets[index]))
     }
   }
+
+  yield* atomically(writes)
 
   return (yield* getActivePlan())!
 })
@@ -526,7 +532,8 @@ export const addPlanExercise = Effect.fn("addPlanExercise")(function* (
   const rows = yield* sql<{ next: number }>`
     SELECT COALESCE(MAX(position), -1) + 1 AS next FROM plan_exercises WHERE plan_day_id = ${day.id}`
 
-  const id = yield* insertPlanExercise(day.id, rows[0]!.next, input)
+  const added = yield* yield* planExerciseInsert(sql`${day.id}`, rows[0]!.next, input)
+  const id = added[0]!.id
 
   if (input.supersetWithPrevious) yield* linkToPrevious(day.id, id, true)
 
@@ -1405,7 +1412,7 @@ export const getProgressByName = Effect.fn("getProgressByName")(function* (name:
   return { exercise: found ?? null, points }
 })
 
-/** Records a workout that already happened (told to the AI coach rather than logged in the app). */
+/** Records a workout that already happened (told to the AI coach rather than logged in the app), with all its sets or not at all. */
 export const logPastWorkout = Effect.fn("logPastWorkout")(function* (input: {
   readonly name: string
   readonly date?: string
@@ -1421,27 +1428,30 @@ export const logPastWorkout = Effect.fn("logPastWorkout")(function* (input: {
 
   if (startedAt > current + 86_400_000) return yield* new Invalid({ reason: "The workout date is in the future" })
 
-  const rows = yield* sql<{ id: number }>`
-    INSERT INTO workouts (user_id, plan_day_id, name, started_at, finished_at, notes)
-    VALUES (${user.id}, ${null}, ${input.name}, ${startedAt}, ${startedAt}, ${input.notes ?? ""}) RETURNING id`
-
-  const workoutId = rows[0]!.id
+  const writes = [
+    sql<{ id: number }>`
+      INSERT INTO workouts (user_id, plan_day_id, name, started_at, finished_at, notes)
+      VALUES (${user.id}, ${null}, ${input.name}, ${startedAt}, ${startedAt}, ${input.notes ?? ""}) RETURNING id`,
+  ]
 
   for (const entry of input.exercises) {
     const exerciseId = yield* ensureExercise(entry.exercise)
 
     for (const [index, set] of entry.sets.entries()) {
-      yield* sql`
+      // Written together with the workout, whose id is the highest there is.
+      writes.push(sql`
         INSERT INTO workout_sets
           (workout_id, exercise_id, set_number, weight, reps, rpe, duration_seconds, distance, note, set_type,
             created_at)
-        VALUES (${workoutId}, ${exerciseId}, ${index + 1}, ${set.weight}, ${set.reps}, ${set.rpe ?? null},
-          ${set.durationSeconds ?? null}, ${set.distance || null}, ${set.note?.trim() ?? ""},
-          ${set.type ?? "working"}, ${startedAt})`
+        VALUES ((SELECT MAX(id) FROM workouts WHERE user_id = ${user.id}), ${exerciseId}, ${index + 1},
+          ${set.weight}, ${set.reps}, ${set.rpe ?? null}, ${set.durationSeconds ?? null}, ${set.distance || null},
+          ${set.note?.trim() ?? ""}, ${set.type ?? "working"}, ${startedAt})`)
     }
   }
 
-  return workoutId
+  const [workouts] = yield* atomically(writes)
+
+  return workouts![0]!.id
 })
 
 // ---------------------------------------------------------------- coach notes
