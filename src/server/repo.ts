@@ -1511,16 +1511,28 @@ export const nextPlanDayId = (plan: Plan | null, lastPlanDayId: number | null): 
   return plan.days[(index + 1) % plan.days.length]!.id
 }
 
+/** The plan day of the last finished workout that followed one. Walks from Health, open workouts and ones the coach logged follow none. */
+const lastPlanDayId = Effect.fn("lastPlanDayId")(function* () {
+  const sql = yield* sqlClient
+  const user = yield* CurrentUser
+
+  const rows = yield* sql<{ planDayId: number }>`
+    SELECT plan_day_id FROM workouts
+    WHERE user_id = ${user.id} AND finished_at IS NOT NULL AND plan_day_id IS NOT NULL
+    ORDER BY started_at DESC, id DESC LIMIT 1`
+
+  return rows[0]?.planDayId ?? null
+})
+
 export const getToday = Effect.fn("getToday")(function* () {
   const plan = yield* getActivePlan()
   const activeWorkout = yield* getActiveWorkout()
   const recent = yield* listWorkouts(5)
-  const lastPlanned = recent.find((workout) => workout.planDayId !== null)
 
   return {
     plan,
     activeWorkout,
-    nextDayId: nextPlanDayId(plan, lastPlanned?.planDayId ?? null),
+    nextDayId: nextPlanDayId(plan, yield* lastPlanDayId()),
     recentWorkouts: recent,
     notes: yield* listCoachNotes(3),
     adjustments: yield* listAdjustments(6),
