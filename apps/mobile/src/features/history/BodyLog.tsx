@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Pressable, View } from "react-native"
-import { MEASUREMENT_KINDS, measurementUnit, type MeasurementKind, type Unit } from "~/domain/units"
+import { MEASUREMENT_KINDS, MEASUREMENT_LABELS, measurementUnit, type MeasurementKind, type Unit } from "~/domain/units"
 import { formatDay, formatWeight } from "~/format"
 import type { Measurement } from "~/server/repo"
 import { call } from "@/api/session"
@@ -9,16 +9,6 @@ import { TrendChart } from "@/components/TrendChart"
 import { Button, Card, Chip, ChipRow, Divider, Empty, ErrorNote, Field, parseNumber, SectionTitle, Stat, Text, TextInput } from "@/components/ui"
 import { useAction } from "@/data/calls"
 import { colors } from "@/theme"
-
-const LABELS: Record<MeasurementKind, string> = {
-  weight: "Bodyweight",
-  bodyFat: "Body fat",
-  waist: "Waist",
-  chest: "Chest",
-  hips: "Hips",
-  arm: "Arm",
-  thigh: "Thigh",
-}
 
 interface BodyLogProps {
   /** Newest first. */
@@ -60,13 +50,13 @@ export function BodyLog({ measurements, unit }: BodyLogProps) {
     <View className="pt-4">
       <ChipRow label="Measurement">
         {MEASUREMENT_KINDS.map((option) => (
-          <Chip key={option} label={LABELS[option]} selected={kind === option} onPress={() => setKind(option)} />
+          <Chip key={option} label={MEASUREMENT_LABELS[option]} selected={kind === option} onPress={() => setKind(option)} />
         ))}
       </ChipRow>
 
       <View className="flex-row items-end gap-2 pt-4">
         <View className="flex-1">
-          <Field label={`${LABELS[kind]} today (${kindUnit})`}>
+          <Field label={`${MEASUREMENT_LABELS[kind]} today (${kindUnit})`}>
             <TextInput
               keyboardType="decimal-pad"
               placeholder={latest ? formatWeight(latest.value) : ""}
@@ -97,7 +87,7 @@ export function BodyLog({ measurements, unit }: BodyLogProps) {
           <SectionTitle>Trend</SectionTitle>
           <Card>
             <TrendChart
-              label={LABELS[kind]}
+              label={MEASUREMENT_LABELS[kind]}
               unit={kindUnit}
               points={entries.toReversed().map((entry) => ({ id: entry.id, date: entry.measuredAt, value: entry.value }))}
             />
@@ -131,7 +121,7 @@ export function BodyLog({ measurements, unit }: BodyLogProps) {
         </>
       ) : (
         <View className="pt-4">
-          <Empty>{`Nothing logged for ${LABELS[kind].toLowerCase()} yet.`}</Empty>
+          <Empty>{`Nothing logged for ${MEASUREMENT_LABELS[kind].toLowerCase()} yet.`}</Empty>
         </View>
       )}
     </View>

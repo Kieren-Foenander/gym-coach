@@ -61,6 +61,33 @@ describe("evaluateProgression", () => {
     })
   })
 
+  it.each([
+    [12.5, 2.5, 10],
+    [10, 2.5, 7.5],
+    [5, 2.5, 2.5],
+    [25, 5, 20],
+    // Between steps, it drops to the step below rather than up to the nearest one.
+    [9, 5, 5],
+  ])("deloads a light weight by a step when a tenth of it is less than one: %s in steps of %s to %s", (targetWeight, increment, newWeight) => {
+    expect(evaluateProgression(target({ targetWeight, increment, missStreak: 1 }), sets(targetWeight, 7, 6, 5))).toMatchObject({
+      kind: "decrease",
+      newWeight,
+      missStreak: 0,
+    })
+  })
+
+  it("never deloads to no weight at all", () => {
+    expect(evaluateProgression(target({ targetWeight: 2.5, missStreak: 1 }), sets(2.5, 7, 6, 5))).toEqual({ kind: "hold", missStreak: 0 })
+    expect(evaluateProgression(target({ targetWeight: 1, missStreak: 1 }), sets(1, 7, 6, 5))).toEqual({ kind: "hold", missStreak: 0 })
+  })
+
+  it("does not take the starting weight from a set where no rep went up", () => {
+    const first = target({ targetWeight: null })
+
+    expect(evaluateProgression(first, [...sets(40, 10), ...sets(60, 0)])).toMatchObject({ kind: "set", newWeight: 40 })
+    expect(evaluateProgression(first, sets(60, 0))).toEqual({ kind: "hold", missStreak: 0 })
+  })
+
   it("clears the miss streak after a session inside the range", () => {
     expect(evaluateProgression(target({ missStreak: 1 }), sets(60, 10, 9, 8))).toEqual({ kind: "hold", missStreak: 0 })
   })
@@ -70,6 +97,39 @@ describe("evaluateProgression", () => {
       kind: "hold",
       missStreak: 0,
     })
+  })
+})
+
+describe("set types and the progression rule", () => {
+  const warmups = [
+    { weight: 20, reps: 10, type: "warmup" as const },
+    { weight: 40, reps: 5, type: "warmup" as const },
+  ]
+
+  it("raises the weight when warm-ups came before a full set of working sets", () => {
+    expect(evaluateProgression(target(), [...warmups, ...sets(60, 12, 12, 12)])).toMatchObject({ kind: "increase", newWeight: 62.5 })
+  })
+
+  it("never counts warm-ups as misses or as sets done", () => {
+    expect(evaluateProgression(target({ missStreak: 1 }), [...warmups, ...sets(60, 10, 10, 10)])).toEqual({ kind: "hold", missStreak: 0 })
+    expect(evaluateProgression(target(), [{ weight: 60, reps: 12, type: "warmup" }, ...sets(60, 12, 12)])).toEqual({ kind: "hold", missStreak: 0 })
+  })
+
+  it("does nothing after a session of warm-ups only", () => {
+    expect(evaluateProgression(target({ targetWeight: null }), warmups)).toEqual({ kind: "none" })
+    expect(evaluateProgression(target({ missStreak: 1 }), warmups)).toEqual({ kind: "none" })
+  })
+
+  it("leaves drop sets out, wherever they come", () => {
+    const drop = { weight: 40, reps: 15, type: "drop" as const }
+
+    expect(evaluateProgression(target(), [...sets(60, 12), drop, ...sets(60, 12), drop, ...sets(60, 12)])).toMatchObject({ kind: "increase" })
+  })
+
+  it("judges a set to failure as a working set", () => {
+    const failed = [{ weight: 60, reps: 6, type: "failure" as const }, { weight: 60, reps: 5, type: "failure" as const }]
+
+    expect(evaluateProgression(target({ missStreak: 1 }), [...sets(60, 8), ...failed])).toMatchObject({ kind: "decrease" })
   })
 })
 

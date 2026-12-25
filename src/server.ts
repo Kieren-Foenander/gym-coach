@@ -6,12 +6,14 @@ import type { SqlClient } from "effect/sql"
 import { SESSION_COOKIE, userById, userFromSession } from "./server/auth"
 import { API_PREFIX, apiHandlerFor } from "./server/http"
 import { isExerciseMedia, serveExerciseMedia } from "./server/media"
-import { handleMcpRequest, MCP_PATH } from "./server/mcp"
+import { MCP_PATH, mcpHandlerFor } from "./server/mcp"
 import { runNudges } from "./server/minis"
 import type { User } from "./server/repo"
-import { runtime, signupCode, stage } from "./server/runtime"
+import { braintrust, DbLive, runtime, signupCode, stage } from "./server/runtime"
 
 const handleApiRequest = apiHandlerFor({ run: (effect) => runtime.runPromise(effect), signupCode, stage })
+
+const handleMcpRequest = mcpHandlerFor({ db: DbLive, stage: stage(), braintrust: braintrust() })
 
 /**
  * Worker entry. Five things live behind one hostname:
@@ -89,6 +91,7 @@ const consentPage = (details: ConsentDescription, handle: string, user: User) =>
       <li>Read your profile, plan and workout history</li>
       <li>Create and change your plan, including target weights</li>
       <li>Log workouts and leave you notes</li>
+      <li>Report problems with its tools to whoever runs this app</li>
     </ul>
     <form method="post">
       <input type="hidden" name="handle" value="${escapeHtml(handle)}">

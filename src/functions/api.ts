@@ -220,6 +220,22 @@ export const deleteMeasurement = createServerFn({ method: "POST" })
   .validator(input(CallInputs.deleteMeasurement))
   .handler(({ data }) => authed(Calls.deleteMeasurement.run(data)))
 
+// ---------------------------------------------------------------- goals
+
+export const getGoals = createServerFn({ method: "GET" }).handler(() => authed(Calls.getGoals.run({})))
+
+export const createGoal = createServerFn({ method: "POST" })
+  .validator(input(CallInputs.createGoal))
+  .handler(({ data }) => authed(Calls.createGoal.run(data)))
+
+export const updateGoal = createServerFn({ method: "POST" })
+  .validator(input(CallInputs.updateGoal))
+  .handler(({ data }) => authed(Calls.updateGoal.run(data)))
+
+export const deleteGoal = createServerFn({ method: "POST" })
+  .validator(input(CallInputs.deleteGoal))
+  .handler(({ data }) => authed(Calls.deleteGoal.run(data)))
+
 // ---------------------------------------------------------------- food
 
 export const getNutrition = createServerFn({ method: "GET" })

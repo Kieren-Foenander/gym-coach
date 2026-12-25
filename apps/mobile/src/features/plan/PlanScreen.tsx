@@ -2,6 +2,8 @@ import { useNavigation } from "@react-navigation/native"
 import { useState } from "react"
 import { Alert, Pressable, View } from "react-native"
 import type { Direction } from "~/domain/schema"
+import { supersetName } from "~/domain/supersets"
+import { testIds } from "~/domain/test-ids"
 import { formatPrescription } from "~/format"
 import { describeError } from "@/api/client"
 import { call } from "@/api/session"
@@ -56,7 +58,7 @@ export function PlanScreen() {
             <Display accessibilityRole="header">{plan.name}</Display>
             {plan.description ? <Text className="pt-1 text-muted">{plan.description}</Text> : null}
             <Text className="pt-1 text-sm text-faint">
-              {reordering ? "Use the arrows to move days and exercises." : "Tap an exercise to change it."}
+              {reordering ? "Use the arrows to move days and exercises. A superset moves as one." : "Tap an exercise to change it."}
             </Text>
           </View>
 
@@ -110,10 +112,17 @@ export function PlanScreen() {
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`Change ${exercise.exerciseName}`}
+                        testID={testIds.plan.exercise(exercise.exerciseName)}
                         onPress={() => navigation.navigate("EditPlanExercise", { planExerciseId: exercise.id })}
                         className="min-h-14 flex-row items-center justify-between gap-3 py-2"
                       >
                         <View className="flex-1">
+                          {/* Missing from a plan cached by a build from before supersets. */}
+                          {exercise.superset == null ? null : (
+                            <Eyebrow testID={testIds.plan.superset} className="text-xs text-accent">
+                              {supersetName(exercise.superset)}
+                            </Eyebrow>
+                          )}
                           <Text numberOfLines={1} className="font-semibold">
                             {exercise.exerciseName}
                           </Text>

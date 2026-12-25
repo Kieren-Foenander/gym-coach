@@ -1,5 +1,6 @@
 import { isCardio } from "~/domain/catalog"
 import { formatWeight } from "~/domain/progression"
+import { SET_TYPE_INFO, setTypeOf, type SetType } from "~/domain/sets"
 import { distanceUnit, type Unit } from "~/domain/units"
 
 export { formatWeight }
@@ -33,6 +34,10 @@ export const formatSet = (set: Effort, unit: Unit) =>
     : [formatDuration(set.durationSeconds), ...(set.distance ? [`${formatWeight(set.distance)} ${distanceUnit(unit)}`] : [])].join(
         " · ",
       )
+
+/** The same, saying what kind of set it was when it was not a working set: "40×8 warm-up". */
+export const formatTypedSet = (set: Effort & { readonly type?: SetType | undefined }, unit: Unit) =>
+  setTypeOf(set) === "working" ? formatSet(set, unit) : `${formatSet(set, unit)} ${SET_TYPE_INFO[setTypeOf(set)].label.toLowerCase()}`
 
 export const formatPrescription = (target: Prescription, unit: string) => {
   if (isCardio(target.exerciseName)) return formatRounds(target.sets)
@@ -101,13 +106,25 @@ export const formatCompact = (value: number) => {
 interface Timed {
   readonly sets: number
   readonly restSeconds: number
+  readonly superset?: number | null | undefined
 }
 
 const SECONDS_PER_SET = 40
 
-/** A rough session length from the prescribed sets and rests, to the nearest 5 minutes. */
+/** A rough session length from the prescribed sets and rests, to the nearest 5 minutes. A superset rests once a round. */
 export const estimateMinutes = (exercises: ReadonlyArray<Timed>) => {
-  const seconds = exercises.reduce((total, item) => total + item.sets * (item.restSeconds + SECONDS_PER_SET), 0)
+  const work = exercises.reduce((total, item) => total + item.sets * SECONDS_PER_SET, 0)
+  const alone = exercises.filter((item) => (item.superset ?? null) === null)
+  const groups = new Set(exercises.flatMap((item) => item.superset ?? []))
+
+  const shared = [...groups].map((group) => {
+    const members = exercises.filter((item) => item.superset === group)
+
+    return Math.max(...members.map((item) => item.sets)) * Math.max(...members.map((item) => item.restSeconds))
+  })
+
+  const rest = [...alone.map((item) => item.sets * item.restSeconds), ...shared].reduce((total, seconds) => total + seconds, 0)
+  const seconds = work + rest
 
   return Math.max(5, Math.round(seconds / 300) * 5)
 }

@@ -82,7 +82,7 @@ Migrations in `migrations/` are applied on every deploy. Sign-up is open for the
 - **CI** (`.github/workflows/ci.yml`): lint, typecheck and tests on every pull request.
 - **Deploy** (`.github/workflows/deploy.yml`): a push to `master` runs the checks and then deploys the `prod` stage. A pull request from a branch of this repository gets its own preview stage, `pr-<number>`, with the address posted as a comment, and closing the pull request destroys it.
 
-The pipelines need two repository secrets: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The token needs these account permissions: Workers Scripts, Workers KV Storage, D1 and Secrets Store (all Edit), and Account Settings (Read). `SIGNUP_CODE` is an optional third secret.
+The pipelines need two repository secrets: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The token needs these account permissions: Workers Scripts, Workers KV Storage, D1 and Secrets Store (all Edit), and Account Settings (Read). `SIGNUP_CODE` is an optional third secret, and so are `BRAINTRUST_API_KEY` and `BRAINTRUST_PROJECT_ID` (see [Feedback from AI apps](#feedback-from-ai-apps)).
 
 ## Put it on your iPhone
 
@@ -109,13 +109,25 @@ The app's Settings screen has the steps for Claude, ChatGPT, Grok, Gemini and Le
 
 Every copy other than `prod` names its connector after its stage (`Gym-dev` for `bun run dev`, `Gym-pr-21` for a preview), and its MCP server tells the AI it is a test copy. Add it next to the live `Gym` connector, ask your AI to use `Gym-pr-21` by name, and remove that connector when you're done. An AI app can't reach `localhost`, so test the MCP server on a deployed stage.
 
+### Feedback from AI apps
+
+The MCP server collects what goes wrong for the AI apps using it, so the tools can be improved (`src/server/feedback.ts`, table `mcp_feedback`):
+
+- Every tool takes an optional `intent`: why the app is calling it.
+- `send_feedback` lets the app report a confusing tool, a wrong answer or something missing.
+- A call that fails is recorded on its own, with the error and the intent. Its arguments are not kept, though an error can quote the value that was wrong.
+
+To act on it, ask an agent connected to the server to call `list_feedback`, fix what it finds and call `resolve_feedback`. A problem that happens again opens again. Each person sees their own feedback, and the first account sees everyone's, without names.
+
+**Braintrust (optional).** Set `BRAINTRUST_API_KEY` and `BRAINTRUST_PROJECT_ID` to also trace every tool call to [Braintrust](https://www.braintrust.dev), then turn on Patterns in that project. A trace has the tool, intent, duration, error and any feedback, and never the arguments or the answer. It is sent before the call answers, for at most 2 seconds.
+
 ## How weights change
 
 When you finish a workout, each exercise with automatic adjustment on is checked (`src/domain/progression.ts`):
 
 - Every prescribed set at the top of the rep range: add one increment.
-- Half or more of the sets below the bottom of the range, two sessions running: drop 10%.
-- No target yet: the heaviest set of the first session becomes the target.
+- Half or more of the sets below the bottom of the range, two sessions running: drop 10%, or to the next increment down when 10% is less than one. It never drops to no weight at all.
+- No target yet: the heaviest set of the first session with a rep done becomes the target.
 
 Claude's changes go on top of that. Every change, from the rule or from Claude, is listed on the home screen with its reason.
 

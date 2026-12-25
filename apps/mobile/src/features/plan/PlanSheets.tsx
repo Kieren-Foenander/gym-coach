@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { Alert, Switch, View } from "react-native"
 import { isCardio } from "~/domain/catalog"
+import { isLinkedToPrevious } from "~/domain/supersets"
+import { testIds } from "~/domain/test-ids"
 import { formatWeight } from "~/format"
 import type { PlanExercise } from "~/server/repo"
 import { call } from "@/api/session"
@@ -57,11 +59,12 @@ export function AddPlanDaySheet({ navigation }: AppScreenProps<"AddPlanDay">) {
 export function EditPlanExerciseSheet({ navigation, route }: AppScreenProps<"EditPlanExercise">) {
   const { data: plan } = useCall("getPlan", {})
 
-  const exercise = plan?.days.flatMap((day) => day.exercises).find((item) => item.id === route.params.planExerciseId)
+  const day = plan?.days.find((item) => item.exercises.some((exercise) => exercise.id === route.params.planExerciseId))?.exercises
+  const exercise = day?.find((item) => item.id === route.params.planExerciseId)
 
   return (
     <SheetScreen title={exercise?.exerciseName ?? "Exercise"} onClose={navigation.goBack}>
-      {exercise ? <ExerciseForm exercise={exercise} onDone={navigation.goBack} /> : <Loading error={null} />}
+      {exercise ? <ExerciseForm exercise={exercise} day={day} onDone={navigation.goBack} /> : <Loading error={null} />}
     </SheetScreen>
   )
 }
@@ -83,13 +86,15 @@ export function AddPlanExerciseSheet({ navigation, route }: AppScreenProps<"AddP
 
 interface ExerciseFormProps {
   readonly exercise?: PlanExercise
+  /** The day the exercise being changed is on, to offer a superset with the one before it. */
+  readonly day?: ReadonlyArray<PlanExercise> | undefined
   readonly planDayId?: number
   /** Exercises already on the day being added to. */
   readonly taken?: ReadonlyArray<string>
   readonly onDone: () => void
 }
 
-function ExerciseForm({ exercise, planDayId, taken = [], onDone }: ExerciseFormProps) {
+function ExerciseForm({ exercise, day = [], planDayId, taken = [], onDone }: ExerciseFormProps) {
   const { unit } = useUser()
   const { act, pending, error } = useAction()
   const [formError, setFormError] = useState<string | null>(null)
@@ -106,6 +111,11 @@ function ExerciseForm({ exercise, planDayId, taken = [], onDone }: ExerciseFormP
   const [rest, setRest] = useState(String(exercise?.restSeconds ?? 120))
   const [notes, setNotes] = useState(exercise?.notes ?? "")
   const [autoProgress, setAutoProgress] = useState(exercise?.autoProgress ?? true)
+
+  const place = day.findIndex((item) => item.id === exercise?.id)
+  const previous = day[place - 1]
+  const linked = isLinkedToPrevious(day, place)
+  const [superset, setSuperset] = useState(linked)
 
   // Cardio has rounds and a rest between them. What to aim for goes in the notes.
   const cardio = isCardio(name)
@@ -145,8 +155,11 @@ function ExerciseForm({ exercise, planDayId, taken = [], onDone }: ExerciseFormP
     }
 
     void act(async () => {
-      if (exercise) await call("updatePlanExercise", { planExerciseId: exercise.id, changes })
-      else if (planDayId !== undefined) await call("addPlanExercise", { planDayId, exercise: { exercise: name, ...changes } })
+      if (exercise) {
+        const linking = superset === linked ? {} : { supersetWithPrevious: superset }
+
+        await call("updatePlanExercise", { planExerciseId: exercise.id, changes: { ...changes, ...linking } })
+      } else if (planDayId !== undefined) await call("addPlanExercise", { planDayId, exercise: { exercise: name, ...changes } })
 
       onDone()
     })
@@ -254,8 +267,24 @@ function ExerciseForm({ exercise, planDayId, taken = [], onDone }: ExerciseFormP
       <Field label={cardio ? "Target, such as 20 min easy" : "Notes"}>
         <TextArea maxLength={500} value={notes} onChangeText={setNotes} />
       </Field>
+      {previous ? (
+        <View className="min-h-12 flex-row items-center justify-between gap-3">
+          <View className="flex-1">
+            <Text>Superset with {previous.exerciseName}</Text>
+            <Text className="text-sm text-muted">Done back to back, with one rest after both</Text>
+          </View>
+          <Switch
+            testID={testIds.plan.supersetSwitch}
+            accessibilityLabel={`Superset with ${previous.exerciseName}`}
+            value={superset}
+            onValueChange={setSuperset}
+            trackColor={{ true: colors.accent, false: colors.line }}
+            thumbColor={colors.white}
+          />
+        </View>
+      ) : null}
       <ErrorNote message={formError ?? error} />
-      <Button variant="primary" disabled={pending} onPress={submit}>
+      <Button variant="primary" testID={testIds.plan.saveExercise} disabled={pending} onPress={submit}>
         {exercise ? "Save" : "Add exercise"}
       </Button>
       {exercise ? (
