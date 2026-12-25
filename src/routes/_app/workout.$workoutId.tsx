@@ -22,7 +22,7 @@ import {
 import { catalogByName, isCardio } from "~/domain/catalog"
 import { EXERCISE_STATES, exerciseStates, skippedSetCount, type ExerciseState, type FocusExercise } from "~/domain/focus"
 import { BAR_WEIGHTS, loadKindFor, platesPerSide, WARMUP_LOGGING, warmupFor, type LoadKind } from "~/domain/loading"
-import { draftAfterLogging, draftOf, draftWithType, nextSetDraft, type SetDraft } from "~/domain/set-draft"
+import { draftAfterLogging, draftOf, draftWithType, nextSetDraft, workingWeight, type SetDraft } from "~/domain/set-draft"
 import { plannedSetsDone, restAfterSet, SET_TYPE_INFO, SET_TYPES, setMarks, setTypeOf, totalsOf, type SetType } from "~/domain/sets"
 import { REST_STEP_SECONDS, restElapsed } from "~/domain/rest"
 import { distanceUnit, type SetInput, type Unit } from "~/domain/schema"
@@ -779,7 +779,7 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
 
       {sheet === "load" ? (
         <Sheet title={exercise.exerciseName} onClose={() => setSheet(null)}>
-          <LoadingGuide kind={loadKind} weight={parseNumber(draft.weight) ?? 0} unit={unit} />
+          <LoadingGuide kind={loadKind} weight={parseNumber(workingWeight(draft, exercise)) ?? 0} unit={unit} />
         </Sheet>
       ) : null}
       {sheet === "note" ? (

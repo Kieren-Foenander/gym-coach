@@ -5,7 +5,7 @@ import { Pressable, View } from "react-native"
 import { catalogByName, isCardio } from "~/domain/catalog"
 import type { ExerciseState } from "~/domain/focus"
 import { loadKindFor } from "~/domain/loading"
-import { draftAfterLogging, draftOf, draftWithType, nextSetDraft, type SetDraft } from "~/domain/set-draft"
+import { draftAfterLogging, draftOf, draftWithType, nextSetDraft, workingWeight, type SetDraft } from "~/domain/set-draft"
 import { plannedSetsDone, restAfterSet, SET_TYPE_INFO, setMarks, setTypeOf } from "~/domain/sets"
 import { testIds } from "~/domain/test-ids"
 import { distanceUnit, type Unit } from "~/domain/units"
@@ -367,7 +367,7 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
                 className="grow px-3"
                 labelClassName="text-sm"
                 onPress={() =>
-                  navigation.navigate("LoadingGuide", { exerciseName: exercise.exerciseName, weight: parseNumber(draft.weight) ?? 0 })
+                  navigation.navigate("LoadingGuide", { exerciseName: exercise.exerciseName, weight: parseNumber(workingWeight(draft, exercise)) ?? 0 })
                 }
               >
                 {loadKind === "bar" ? "Warm-up and plates" : "Warm-up"}

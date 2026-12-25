@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { draftAfterLogging, draftWithType, nextSetDraft } from "~/domain/set-draft"
+import { draftAfterLogging, draftWithType, nextSetDraft, workingWeight } from "~/domain/set-draft"
 import { plannedSetsDone, restAfterSet, setMarks, totalsOf, type SetType } from "~/domain/sets"
 import { formatTypedSet } from "~/format"
 
@@ -48,6 +48,24 @@ describe("the form for the next set", () => {
 
     expect(next).toMatchObject({ type: "warmup", weight: "40" })
     expect(draftWithType(next, "working", fresh)).toMatchObject({ type: "working", weight: "80", reps: "6" })
+  })
+
+  it("knows the working weight while it holds a warm-up or a drop set, logged or not", () => {
+    const typed = { ...nextSetDraft(fresh), weight: "85" }
+    const warming = { ...draftWithType(typed, "warmup", fresh), weight: "40" }
+    const logged = draftAfterLogging(warming, { ...fresh, sets: [set("warmup", 40, 10)] })
+
+    expect([typed, warming, logged].map((draft) => workingWeight(draft, fresh))).toEqual(["85", "85", "85"])
+    expect(draftWithType(logged, "working", fresh)).toMatchObject({ type: "working", weight: "85" })
+    expect(workingWeight({ ...draftWithType(typed, "drop", fresh), weight: "60" }, fresh)).toBe("85")
+  })
+
+  it("takes the working weight from the plan, or last time, when the workout is opened again after a warm-up", () => {
+    const planned = { target, sets: [set("warmup", 40, 10)], previous: [] }
+    const unplanned = { target: null, sets: [set("warmup", 40, 10)], previous: [set("working", 70, 9)] }
+
+    expect(workingWeight(nextSetDraft(planned), planned)).toBe("80")
+    expect(workingWeight(nextSetDraft(unplanned), unplanned)).toBe("70")
   })
 
   it("never takes its weight from a warm-up or a drop set", () => {
