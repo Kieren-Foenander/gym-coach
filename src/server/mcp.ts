@@ -41,6 +41,7 @@ How the app works:
 - A plan has days; each day lists exercises with sets, a rep range, a target weight, a weight increment and a rest time.
 - The user logs sets in the app on their phone. All weights are in the unit given in the profile.
 - A set may carry an rpe: the user's effort rating from 6 to 10, where 10 means nothing left. Use it when judging whether a weight is right.
+- A set has a type. warmup sets are in the history but in no total: not volume, set counts, get_exercise_progress, personal bests or the app's progression rule. A drop set (lighter, straight after another) counts in volume and progress but is extra to the plan's sets, so the rule ignores it. A failure set is a working set taken until no more reps were possible. get_training_history gives the type only when it is not "working"; log_workout takes one on each set. A plan's sets are working sets: do not add warm-ups to them, put advice on warming up in the exercise's notes.
 - The user can swap an exercise for one workout when equipment is taken. Those sets appear in history under the stand-in exercise and do not change the plan.
 - The user can also log bodyweight, body fat and tape measurements (waist, chest, hips, arm, thigh). Read them with get_body_measurements; record one the user tells you with log_body_measurement.
 - If the user connected Apple Health in the iPhone app, bodyweight, body fat and waist arrive from it on their own, and so do cardio workouts (from an Apple Watch, say), which appear in history named after the exercise with the note "From Apple Health". get_health_metrics returns their daily sleep, resting heart rate, HRV, steps, active energy, VO2 max and the food a tracker wrote to Health (the same food get_nutrition counts, not more of it), and every workout Health recorded, including sports the log does not show. Use sleep and resting heart rate or HRV against their usual levels when judging recovery, and the other activity when judging total load. It returns nothing if Apple Health is not connected.
@@ -73,7 +74,7 @@ const GetOverview = Tool.make("get_overview", {
 
 const GetTrainingHistory = Tool.make("get_training_history", {
   description:
-    "Finished workouts with every logged set (weight, reps, RPE), newest first, with any note the user wrote on a set or an exercise during the workout.",
+    "Finished workouts with every logged set (weight, reps, RPE, and its type when it was a warm-up, drop set or to failure), newest first, with any note the user wrote on a set or an exercise during the workout.",
   parameters: Schema.Struct({
     days: Schema.optional(describe(Schema.Int, "How many days back to look. Default 30.")),
     exercise: Schema.optional(describe(Schema.String, "Only this exercise, by exact name.")),
@@ -85,7 +86,7 @@ const GetTrainingHistory = Tool.make("get_training_history", {
 
 const GetExerciseProgress = Tool.make("get_exercise_progress", {
   description:
-    "Per-session trend for one exercise: top set, estimated one-rep max (Epley), volume. Oldest first.",
+    "Per-session trend for one exercise: top set, estimated one-rep max (Epley), volume. Warm-ups are left out. Oldest first.",
   parameters: Schema.Struct({
     exercise: describe(Schema.String, "Exercise name, as it appears in the plan or history."),
     sessions: Schema.optional(describe(Schema.Int, "Most sessions to return. Default 20.")),

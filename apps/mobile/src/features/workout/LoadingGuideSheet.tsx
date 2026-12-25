@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { View } from "react-native"
-import { BAR_WEIGHTS, loadKindFor, platesPerSide, warmupFor, type LoadKind } from "~/domain/loading"
+import { BAR_WEIGHTS, loadKindFor, platesPerSide, WARMUP_LOGGING, warmupFor, type LoadKind } from "~/domain/loading"
 import { formatWeight } from "~/format"
 import { Display, Eyebrow, Segmented, SheetScreen, Text } from "@/components/ui"
 import { storage } from "@/data/storage"
@@ -11,9 +11,9 @@ const BAR_KEY = "gym.barWeight"
 
 /** What the warm-up is done with, for the line under it. */
 const WARMUP_NOTES: Record<LoadKind, string> = {
-  bar: "Warm-up sets are a guide and are not logged.",
-  stack: "Lighter settings on the same machine. A guide, and not logged.",
-  dumbbells: "Lighter dumbbells before the working weight. A guide, and not logged.",
+  bar: `A guide. ${WARMUP_LOGGING}`,
+  stack: `Lighter settings on the same machine, as a guide. ${WARMUP_LOGGING}`,
+  dumbbells: `Lighter dumbbells before the working weight, as a guide. ${WARMUP_LOGGING}`,
   none: "",
 }
 

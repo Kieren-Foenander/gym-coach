@@ -2,6 +2,8 @@ import { useKeepAwake } from "expo-keep-awake"
 import { useState } from "react"
 import { Alert, View } from "react-native"
 import { exerciseStates, skippedSetCount, type FocusExercise } from "~/domain/focus"
+import { plannedSetsDone } from "~/domain/sets"
+import { testIds } from "~/domain/test-ids"
 import type { Unit } from "~/domain/units"
 import { formatClock } from "~/format"
 import type { WorkoutDetail } from "~/server/repo"
@@ -21,7 +23,7 @@ import { clearRest } from "./rest-timer"
 
 const focusOf = (exercise: ShownExercise): FocusExercise => ({
   planned: exercise.target?.sets ?? 0,
-  logged: exercise.sets.length,
+  logged: plannedSetsDone(exercise.sets),
   latest: exercise.sets.reduce<number | null>((latest, set) => Math.max(latest ?? 0, set.order), null),
 })
 
@@ -68,7 +70,7 @@ function ActiveWorkout({ detail, unit, onLeave, onAdd }: ActiveWorkoutProps) {
   const prescribed = shown.exercises.reduce((total, exercise) => total + (exercise.target?.sets ?? 0), 0)
 
   const completed = shown.exercises.reduce(
-    (total, exercise) => total + Math.min(exercise.sets.length, exercise.target?.sets ?? 0),
+    (total, exercise) => total + Math.min(plannedSetsDone(exercise.sets), exercise.target?.sets ?? 0),
     0,
   )
 
@@ -126,7 +128,7 @@ function ActiveWorkout({ detail, unit, onLeave, onAdd }: ActiveWorkoutProps) {
             {waiting > 0 ? ` · ${waiting} to send` : ""}
           </Text>
         </View>
-        <Button variant={loggedAnything ? "primary" : "secondary"} disabled={pending} onPress={finish}>
+        <Button variant={loggedAnything ? "primary" : "secondary"} disabled={pending} testID={testIds.workout.finish} onPress={finish}>
           {loggedAnything ? "Finish" : "Cancel"}
         </Button>
       </View>
@@ -166,7 +168,7 @@ function ActiveWorkout({ detail, unit, onLeave, onAdd }: ActiveWorkoutProps) {
           />
         ))}
         {shown.exercises.length === 0 ? <Empty>Nothing here yet. Add the first exercise you are going to do.</Empty> : null}
-        <Button variant={shown.exercises.length === 0 ? "primary" : "secondary"} onPress={onAdd}>
+        <Button variant={shown.exercises.length === 0 ? "primary" : "secondary"} testID={testIds.workout.addExercise} onPress={onAdd}>
           Add exercise
         </Button>
         {loggedAnything ? (
