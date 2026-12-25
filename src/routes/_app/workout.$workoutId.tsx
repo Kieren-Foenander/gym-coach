@@ -21,10 +21,12 @@ import {
 } from "~/components/ui"
 import { catalogByName, isCardio } from "~/domain/catalog"
 import { EXERCISE_STATES, exerciseStates, skippedSetCount, type ExerciseState, type FocusExercise } from "~/domain/focus"
-import { BAR_WEIGHTS, loadKindFor, platesPerSide, warmupFor, type LoadKind } from "~/domain/loading"
+import { BAR_WEIGHTS, loadKindFor, platesPerSide, WARMUP_LOGGING, warmupFor, type LoadKind } from "~/domain/loading"
+import { draftAfterLogging, draftOf, draftWithType, nextSetDraft, type SetDraft } from "~/domain/set-draft"
+import { plannedSetsDone, restAfterSet, SET_TYPE_INFO, SET_TYPES, setMarks, setTypeOf, totalsOf, type SetType } from "~/domain/sets"
 import { REST_STEP_SECONDS, restElapsed } from "~/domain/rest"
 import { distanceUnit, type SetInput, type Unit } from "~/domain/schema"
-import { formatClock, formatCompact, formatDay, formatPrescription, formatReps, formatSet, formatWeight } from "~/format"
+import { formatClock, formatCompact, formatDay, formatPrescription, formatReps, formatSet, formatTypedSet, formatWeight } from "~/format"
 import {
   addWorkoutExercise,
   deleteSet,
@@ -48,7 +50,7 @@ import {
   useRest,
 } from "~/restTimer"
 import type { Adjustment, WorkoutDetail, WorkoutExercise, WorkoutSet } from "~/server/repo"
-import { testIds } from "~/domain/test-ids"
+import { CHOICE_STATES, testIds } from "~/domain/test-ids"
 
 export const Route = createFileRoute("/_app/workout/$workoutId")({
   loader: ({ params }) => getWorkout({ data: { workoutId: Number(params.workoutId) } }),
@@ -77,7 +79,7 @@ const EFFORTS = [6, 7, 8, 9, 10] as const
 
 const focusOf = (exercise: WorkoutExercise): FocusExercise => ({
   planned: exercise.target?.sets ?? 0,
-  logged: exercise.sets.length,
+  logged: plannedSetsDone(exercise.sets),
   latest: exercise.sets.reduce<number | null>((latest, set) => Math.max(latest ?? 0, set.id), null),
 })
 
@@ -92,7 +94,7 @@ function ActiveWorkout({ detail, unit }: WorkoutViewProps) {
   const prescribed = detail.exercises.reduce((total, exercise) => total + (exercise.target?.sets ?? 0), 0)
 
   const completed = detail.exercises.reduce(
-    (total, exercise) => total + Math.min(exercise.sets.length, exercise.target?.sets ?? 0),
+    (total, exercise) => total + Math.min(plannedSetsDone(exercise.sets), exercise.target?.sets ?? 0),
     0,
   )
 
@@ -268,40 +270,6 @@ interface ExerciseCardProps {
   readonly onLogged: (restSeconds: number) => void
 }
 
-/** What the set form starts with: the set being changed, or else a guess at the next set. */
-interface SetDraft {
-  readonly weight: string
-  readonly reps: string
-  readonly minutes: string
-  readonly distance: string
-  readonly effort: number | null
-  readonly note: string
-}
-
-const nextSetDraft = (exercise: WorkoutExercise): SetDraft => {
-  const { target, sets, previous } = exercise
-  const lastSet = sets.at(-1)
-  const lastEffort = lastSet ?? previous[sets.length] ?? previous[0]
-
-  return {
-    weight: formatWeight(lastSet?.weight ?? target?.targetWeight ?? previous[0]?.weight ?? 0),
-    reps: String(lastSet?.reps ?? previous[sets.length]?.reps ?? target?.repMin ?? 8),
-    minutes: formatWeight((lastEffort?.durationSeconds ?? 1200) / 60),
-    distance: formatWeight(lastEffort?.distance ?? 0),
-    effort: null,
-    note: "",
-  }
-}
-
-const draftOf = (set: WorkoutSet): SetDraft => ({
-  weight: formatWeight(set.weight),
-  reps: String(set.reps),
-  minutes: formatWeight((set.durationSeconds ?? 0) / 60),
-  distance: formatWeight(set.distance ?? 0),
-  effort: set.rpe,
-  note: set.note,
-})
-
 interface RestTimerProps {
   /** Seconds left. */
   readonly left: number
@@ -415,8 +383,15 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
   const cardio = isCardio(exercise.exerciseName)
   const loadKind = loadKindFor(exercise.exerciseName)
   const noun = cardio ? "round" : "set"
+  // Warm-ups and drop sets are extra to the sets the plan asks for.
+  const doneSets = plannedSetsDone(sets)
+  const marks = setMarks(sets)
   const change = (patch: Partial<SetDraft>) => setDraft((before) => ({ ...before, ...patch }))
-  const editingNumber = editing === null ? 0 : sets.findIndex((set) => set.id === editing.id) + 1
+
+  const nameOf = (set: WorkoutSet, index: number) =>
+    SET_TYPE_INFO[setTypeOf(set)].mark === null ? `${noun} ${marks[index]}` : SET_TYPE_INFO[setTypeOf(set)].name
+
+  const editingName = sets.map((set, index) => (set.id === editing?.id ? nameOf(set, index) : "")).join("")
 
   const startEditing = (set: WorkoutSet) => {
     setEditing(set)
@@ -442,6 +417,7 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
             durationSeconds: values.durationSeconds ?? null,
             distance: values.distance ?? null,
             note: values.note ?? "",
+            type: values.type ?? item.type,
           }
         : item,
     )
@@ -464,7 +440,7 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
 
     const timed = cardio ? { durationSeconds: Math.round((parsedMinutes ?? 0) * 60), distance: parsedDistance || null } : {}
 
-    return { weight: parsedWeight, reps: Math.round(parsedReps), rpe: draft.effort, note: draft.note.trim(), ...timed }
+    return { weight: parsedWeight, reps: Math.round(parsedReps), rpe: draft.effort, note: draft.note.trim(), type: draft.type, ...timed }
   }
 
   const log = () => {
@@ -478,9 +454,9 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
     void act(async () => {
       await logSet({ data: { workoutId, exerciseId: exercise.exerciseId, set } })
       setAddingExtra(false)
-      setDraft((before) => ({ ...before, effort: null, note: "" }))
+      setDraft((before) => draftAfterLogging(before, exercise))
       setNoteOpen(false)
-      onLogged(target?.restSeconds ?? 120)
+      onLogged(restAfterSet(draft.type, target?.restSeconds ?? 120))
     })
   }
 
@@ -498,7 +474,7 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
   }
 
   const formOpen = editing !== null || !(done || skipped) || addingExtra
-  const left = prescribed - sets.length
+  const left = prescribed - doneSets
 
   return (
     <section
@@ -546,7 +522,7 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
             {Array.from({ length: prescribed }, (_, index) => index).map((index) => (
               <span
                 key={index}
-                className={`h-1.5 w-4 rounded-full ${index < sets.length ? "bg-accent" : skipped ? "bg-amber-300/60" : "bg-line"}`}
+                className={`h-1.5 w-4 rounded-full ${index < doneSets ? "bg-accent" : skipped ? "bg-amber-300/60" : "bg-line"}`}
               />
             ))}
           </span>
@@ -562,7 +538,7 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
         <p className="tabular pt-3 text-sm text-faint">
           Last time{" "}
           <span className="text-muted">
-            {previous.map((set) => formatSet(set, unit)).join(cardio ? ", " : "  ")}
+            {previous.map((set) => formatTypedSet(set, unit)).join(cardio ? ", " : "  ")}
           </span>
         </p>
       ) : null}
@@ -585,19 +561,20 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
               key={set.id}
               className={`animate-pop rounded-2xl pl-3 ${editing?.id === set.id ? "bg-accent/15 ring-1 ring-accent/40" : "bg-raised/70"}`}
               data-testid={testIds.workout.set(index + 1)}
+              data-state={setTypeOf(set)}
             >
               <span className="flex items-center justify-between gap-2">
                 <button
                   type="button"
-                  aria-label={`Change ${noun} ${index + 1}`}
+                  aria-label={`Change ${nameOf(set, index)}`}
                   className="tabular flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left"
                   disabled={pending}
                   data-testid={testIds.workout.editSet}
                   onClick={() => (editing?.id === set.id ? stopEditing() : startEditing(set))}
                 >
-                  <span className="display w-4 text-lg text-faint">{index + 1}</span>
+                  <span className="display w-4 text-lg text-faint">{marks[index]}</span>
                   {set.durationSeconds === null ? (
-                    <span className="display text-2xl">
+                    <span className={`display text-2xl ${setTypeOf(set) === "warmup" ? "text-muted" : ""}`}>
                       {formatWeight(set.weight)}
                       <span className="px-1 text-base text-muted">{unit} ×</span>
                       {set.reps}
@@ -605,11 +582,13 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
                   ) : (
                     <span className="display text-2xl">{formatSet(set, unit)}</span>
                   )}
+                  {setTypeOf(set) === "failure" ? <span className="text-sm text-muted">to failure</span> : null}
                   {set.rpe === null ? null : <span className="text-sm text-muted">RPE {formatWeight(set.rpe)}</span>}
                 </button>
                 <button
                   type="button"
-                  aria-label={`Remove ${noun} ${index + 1}`}
+                  aria-label={`Remove ${nameOf(set, index)}`}
+                  data-testid={testIds.workout.removeSet}
                   className="flex size-11 items-center justify-center text-faint"
                   disabled={pending}
                   onClick={() =>
@@ -634,8 +613,14 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
         <div className="mt-4 space-y-3">
           {editing === null ? null : (
             <p className="eyebrow text-xs text-accent">
-              Changing {noun} {editingNumber}
+              Changing {editingName}
             </p>
+          )}
+          {cardio ? null : (
+            <SetTypePicker
+              value={draft.type}
+              onChange={(type) => (editing === null ? setDraft(draftWithType(draft, type, exercise)) : change({ type }))}
+            />
           )}
           {cardio ? (
             <div className="grid grid-cols-2 gap-2">
@@ -710,8 +695,9 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
               data-testid={testIds.workout.logSet}
               onClick={log}
             >
-              Log {noun} {sets.length + 1}
-              {prescribed > 0 && sets.length < prescribed ? ` of ${prescribed}` : ""}
+              {SET_TYPE_INFO[draft.type].mark === null
+                ? `Log ${noun} ${doneSets + 1}${doneSets < prescribed ? ` of ${prescribed}` : ""}`
+                : `Log ${SET_TYPE_INFO[draft.type].name}`}
             </Button>
           ) : (
             <div className="flex gap-2">
@@ -725,7 +711,7 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
                 data-testid={testIds.workout.saveSet}
                 onClick={() => save(editing.id)}
               >
-                Save {noun} {editingNumber}
+                Save {editingName}
               </Button>
             </div>
           )}
@@ -773,7 +759,7 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
       ) : (
         <div className="mt-2 flex gap-2">
           <Button variant="ghost" className="flex-1 px-2" onClick={() => setAddingExtra(true)}>
-            {done ? `Add another ${noun}` : `Log ${noun} ${sets.length + 1} of ${prescribed} after all`}
+            {done ? `Add another ${noun}` : `Log ${noun} ${doneSets + 1} of ${prescribed} after all`}
           </Button>
           <Button
             variant="ghost"
@@ -810,6 +796,32 @@ function ExerciseCard({ exercise, position, state, unit, workoutId, taken, onLog
         </Sheet>
       ) : null}
     </section>
+  )
+}
+
+interface SetTypePickerProps {
+  readonly value: SetType
+  readonly onChange: (type: SetType) => void
+}
+
+/** What kind of set this is. Only a warm-up is left out of the totals and progress. */
+function SetTypePicker({ value, onChange }: SetTypePickerProps) {
+  return (
+    <div className="flex gap-1 rounded-2xl bg-ink p-1" role="group" aria-label="Kind of set">
+      {SET_TYPES.map((type) => (
+        <button
+          key={type}
+          type="button"
+          aria-pressed={value === type}
+          data-testid={testIds.workout.setType(type)}
+          data-state={value === type ? CHOICE_STATES.selected : CHOICE_STATES.unselected}
+          className={`min-h-11 flex-1 rounded-xl text-sm font-semibold transition-colors ${value === type ? "bg-raised text-white" : "text-faint"}`}
+          onClick={() => onChange(type)}
+        >
+          {SET_TYPE_INFO[type].label}
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -876,9 +888,9 @@ const savedBar = (options: ReadonlyArray<number>) => {
 
 /** What the warm-up is done with, for the line under it. */
 const WARMUP_NOTES: Record<LoadKind, string> = {
-  bar: "Warm-up sets are a guide and are not logged.",
-  stack: "Lighter settings on the same machine. A guide, and not logged.",
-  dumbbells: "Lighter dumbbells before the working weight. A guide, and not logged.",
+  bar: `A guide. ${WARMUP_LOGGING}`,
+  stack: `Lighter settings on the same machine, as a guide. ${WARMUP_LOGGING}`,
+  dumbbells: `Lighter dumbbells before the working weight, as a guide. ${WARMUP_LOGGING}`,
   none: "",
 }
 
@@ -1046,8 +1058,7 @@ function SwapForm({ workoutId, planExerciseId, muscleGroup, current, swappedFrom
 function FinishedWorkout({ detail, unit }: WorkoutViewProps) {
   const { workout, exercises, adjustments, records } = detail
   const minutes = workout.finishedAt === null ? 0 : Math.round((workout.finishedAt - workout.startedAt) / 60000)
-  const allSets = exercises.flatMap((exercise) => exercise.sets)
-  const volume = allSets.reduce((total, set) => total + set.weight * set.reps, 0)
+  const totals = totalsOf(exercises.flatMap((exercise) => exercise.sets))
 
   return (
     <>
@@ -1058,8 +1069,8 @@ function FinishedWorkout({ detail, unit }: WorkoutViewProps) {
 
       <div className="grid grid-cols-3 gap-2">
         <Stat label="Minutes" value={minutes > 0 ? minutes : "–"} />
-        <Stat label="Sets" value={allSets.length} testId={testIds.workout.summarySets} />
-        <Stat label="Lifted" value={formatCompact(volume)} unit={unit} />
+        <Stat label="Sets" value={totals.sets} testId={testIds.workout.summarySets} />
+        <Stat label="Lifted" value={formatCompact(totals.volume)} unit={unit} />
       </div>
 
       {records.length > 0 ? (
@@ -1108,18 +1119,21 @@ function FinishedWorkout({ detail, unit }: WorkoutViewProps) {
             </span>
             <span className="tabular flex flex-wrap gap-1.5 pt-2">
               {exercise.sets.map((set) => (
-                <span key={set.id} className="rounded-lg bg-raised px-2 py-1 text-sm font-semibold">
-                  {formatSet(set, unit)}
+                <span
+                  key={set.id}
+                  className={`rounded-lg bg-raised px-2 py-1 text-sm font-semibold ${setTypeOf(set) === "warmup" ? "text-faint" : ""}`}
+                >
+                  {formatTypedSet(set, unit)}
                 </span>
               ))}
               {isCardio(exercise.exerciseName) ? null : <span className="self-center pl-1 text-sm text-faint">{unit}</span>}
             </span>
             {exercise.sets.some((set) => set.note !== "") ? (
               <span className="block space-y-0.5 pt-2 text-sm text-muted">
-                {exercise.sets.map((set, index) =>
+                {exercise.sets.map((set) =>
                   set.note === "" ? null : (
                     <span key={set.id} className="block">
-                      Set {index + 1}: {set.note}
+                      {formatTypedSet(set, unit)}: {set.note}
                     </span>
                   ),
                 )}

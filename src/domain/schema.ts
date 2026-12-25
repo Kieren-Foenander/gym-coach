@@ -3,6 +3,7 @@ import { HEALTH_BODY_KINDS, HEALTH_IMPORT_LIMITS, HEALTH_METRICS, HEALTH_VALUE_L
 import { isDay } from "./days"
 import { exerciseKey, isPushEndpoint, isTimeZone, MINI_LIMITS, MINI_UNITS } from "./minis"
 import { FOOD_LIMITS, TARGET_LIMITS } from "./nutrition"
+import { SET_TYPES } from "./sets"
 import { MAX_STREAK_GOALS, MAX_WEEKLY_TARGET, STREAK_ACTIVITIES, STREAK_PERIODS } from "./streaks"
 import { MEASUREMENT_KINDS } from "./units"
 
@@ -105,6 +106,13 @@ export const SetInput = Schema.Struct({
   distance: Schema.optional(Schema.NullOr(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1000 })))),
   /** Something to remember about this set, such as "left knee twinged". Empty or left out means none. */
   note: Schema.optional(Text(200)),
+  /** Left out it is a working set, or the type a changed set already has: builds from before set types never send one. */
+  type: Schema.optional(
+    Schema.Literals(SET_TYPES).annotate({
+      description:
+        "working (the default), warmup (left out of volume, progress, personal bests and the progression rule), drop (a lighter set straight after another; counts in volume but is extra to the plan's sets) or failure (a working set taken until no more reps were possible).",
+    }),
+  ),
 })
 
 export type SetInput = typeof SetInput.Type

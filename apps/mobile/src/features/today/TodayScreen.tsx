@@ -6,6 +6,7 @@ import { isCardio } from "~/domain/catalog"
 import { localDay } from "~/domain/health"
 import { miniRange, miniSessions } from "~/domain/minis"
 import { activeGoals, describeGoalStreak, MARK_WORDS, summariseWeek, type StreakGoal, type WeekSession } from "~/domain/streaks"
+import { testIds } from "~/domain/test-ids"
 import { estimateMinutes, formatCompact, formatDay, formatPrescription, formatReps, formatWeight } from "~/format"
 import type { Adjustment } from "~/server/repo"
 import { describeError } from "@/api/client"
@@ -121,7 +122,7 @@ export function TodayScreen() {
                 {day.name}
               </Button>
             ))}
-            <Button variant="outline" disabled={pending} onPress={() => start(null)}>
+            <Button variant="outline" disabled={pending} testID={testIds.today.startOpenWorkout} onPress={() => start(null)}>
               Open workout
             </Button>
           </View>

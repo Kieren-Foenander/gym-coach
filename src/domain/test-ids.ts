@@ -1,5 +1,6 @@
 import { slugFor } from "./catalog"
 import type { MiniUnit } from "./minis"
+import type { SetType } from "./sets"
 import type { SettingsPage } from "./settings"
 import { normaliseGoal, type DayMark, type Frequency, type Ring, type StreakActivity, type StreakGoal } from "./streaks"
 
@@ -170,10 +171,14 @@ export const testIds = {
     distance: "workout.distance",
     reps: "workout.reps",
     logSet: "workout.log-set",
-    /** A logged set inside an exercise's card, keyed by its number. */
+    /** What kind of set is being logged or changed, keyed by the type; picked or not in `data-state`. */
+    setType: keyed<SetType>("workout.set-type"),
+    /** A logged set inside an exercise's card, keyed by its place among them, warm-ups included. Its `data-state` is its type. */
     set: keyed<number>("workout.set"),
     /** Inside a logged set: change its weight, reps or note. */
     editSet: "workout.edit-set",
+    /** Inside a logged set: take it out of the workout. */
+    removeSet: "workout.remove-set",
     saveSet: "workout.save-set",
     cancelEdit: "workout.cancel-edit",
     /** Opens the note field for the set about to be logged or being changed. */

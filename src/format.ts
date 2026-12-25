@@ -1,5 +1,6 @@
 import { isCardio } from "~/domain/catalog"
 import { formatWeight } from "~/domain/progression"
+import { SET_TYPE_INFO, setTypeOf, type SetType } from "~/domain/sets"
 import { distanceUnit, type Unit } from "~/domain/units"
 
 export { formatWeight }
@@ -33,6 +34,10 @@ export const formatSet = (set: Effort, unit: Unit) =>
     : [formatDuration(set.durationSeconds), ...(set.distance ? [`${formatWeight(set.distance)} ${distanceUnit(unit)}`] : [])].join(
         " · ",
       )
+
+/** The same, saying what kind of set it was when it was not a working set: "40×8 warm-up". */
+export const formatTypedSet = (set: Effort & { readonly type?: SetType | undefined }, unit: Unit) =>
+  setTypeOf(set) === "working" ? formatSet(set, unit) : `${formatSet(set, unit)} ${SET_TYPE_INFO[setTypeOf(set)].label.toLowerCase()}`
 
 export const formatPrescription = (target: Prescription, unit: string) => {
   if (isCardio(target.exerciseName)) return formatRounds(target.sets)

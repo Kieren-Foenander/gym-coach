@@ -1,7 +1,7 @@
 import { describe } from "@e2e-dev/web"
 import { PLAN_TEMPLATES } from "../../src/domain/templates"
 import { EXERCISE_STATES } from "../../src/domain/focus"
-import { DAY_STATES } from "../../src/domain/test-ids"
+import { CHOICE_STATES, DAY_STATES } from "../../src/domain/test-ids"
 import { expect, test, testIds } from "./support"
 
 const template = PLAN_TEMPLATES[0]!
@@ -82,6 +82,38 @@ describe("a workout", { requires: ["browser"] }, () => {
     await second.getByTestId(testIds.workout.saveSet).tap()
     await expect(second.getByTestId(testIds.workout.saveSet)).toHaveCount(0)
     await expect(second.getByTestId(testIds.workout.set(1))).toBeVisible()
+  })
+
+  test("logs warm-ups apart from the sets the plan asks for", async ({ screen }) => {
+    await screen.getByTestId(testIds.nav.tab("plan")).tap()
+    await screen.getByTestId(testIds.plan.template(template.id)).tap()
+    await expect(screen.getByTestId(testIds.plan.template(template.id))).toHaveCount(0)
+    await screen.getByTestId(testIds.nav.tab("today")).tap()
+    await screen.getByTestId(testIds.today.startNextWorkout).tap()
+
+    const card = screen.getByTestId(testIds.workout.exercise(firstExercise))
+    const weight = card.getByTestId(testIds.workout.weight).getByTestId(testIds.stepper.input)
+
+    await card.getByTestId(testIds.workout.setType("warmup")).tap()
+    await weight.fill("20")
+    await card.getByTestId(testIds.workout.logSet).tap()
+    await expect(card.getByTestId(testIds.workout.set(1))).toHaveAttribute("data-state", "warmup")
+
+    // The next set starts as another warm-up until a working set is picked.
+    await expect(card.getByTestId(testIds.workout.setType("warmup"))).toHaveAttribute("data-state", CHOICE_STATES.selected)
+    await card.getByTestId(testIds.workout.setType("working")).tap()
+    await weight.fill("60")
+    await card.getByTestId(testIds.workout.logSet).tap()
+    await expect(card.getByTestId(testIds.workout.set(2))).toHaveAttribute("data-state", "working")
+
+    // A set logged as the wrong kind can be changed.
+    await card.getByTestId(testIds.workout.set(2)).getByTestId(testIds.workout.editSet).tap()
+    await card.getByTestId(testIds.workout.setType("failure")).tap()
+    await card.getByTestId(testIds.workout.saveSet).tap()
+    await expect(card.getByTestId(testIds.workout.set(2))).toHaveAttribute("data-state", "failure")
+
+    await screen.getByTestId(testIds.workout.finish).tap()
+    await expect(screen.getByTestId(testIds.workout.summarySets)).toHaveAttribute("data-value", "1")
   })
 
   test("an open workout with nothing logged leaves no trace", async ({ screen }) => {

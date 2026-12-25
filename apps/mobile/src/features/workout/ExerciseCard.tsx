@@ -5,12 +5,14 @@ import { Pressable, View } from "react-native"
 import { catalogByName, isCardio } from "~/domain/catalog"
 import type { ExerciseState } from "~/domain/focus"
 import { loadKindFor } from "~/domain/loading"
+import { draftAfterLogging, draftOf, draftWithType, nextSetDraft, type SetDraft } from "~/domain/set-draft"
+import { plannedSetsDone, restAfterSet, SET_TYPE_INFO, setMarks, setTypeOf } from "~/domain/sets"
 import { testIds } from "~/domain/test-ids"
 import { distanceUnit, type Unit } from "~/domain/units"
-import { formatPrescription, formatReps, formatSet, formatWeight } from "~/format"
+import { formatPrescription, formatReps, formatSet, formatTypedSet, formatWeight } from "~/format"
 import { call } from "@/api/session"
 import { CheckIcon, CloseIcon } from "@/components/icons"
-import { Button, Display, EffortPicker, ErrorNote, Eyebrow, Field, parseNumber, Stepper, Text, TextInput } from "@/components/ui"
+import { Button, Display, EffortPicker, ErrorNote, Eyebrow, Field, parseNumber, SetTypePicker, Stepper, Text, TextInput } from "@/components/ui"
 import { useAction } from "@/data/calls"
 import type { SetValues, ShownExercise, ShownSet } from "@/data/outbox"
 import { editSet, logSet, removeSet, sentSetId, useOutbox, withdrawSet } from "@/data/outbox-store"
@@ -26,40 +28,6 @@ interface ExerciseCardProps {
   readonly unit: Unit
   readonly workoutId: number
 }
-
-/** What the set form holds: the set being changed, or else a guess at the next set. */
-interface SetDraft {
-  readonly weight: string
-  readonly reps: string
-  readonly minutes: string
-  readonly distance: string
-  readonly effort: number | null
-  readonly note: string
-}
-
-const nextSetDraft = (exercise: ShownExercise): SetDraft => {
-  const { target, sets, previous } = exercise
-  const lastSet = sets.at(-1)
-  const lastEffort = lastSet ?? previous[sets.length] ?? previous[0]
-
-  return {
-    weight: formatWeight(lastSet?.weight ?? target?.targetWeight ?? previous[0]?.weight ?? 0),
-    reps: String(lastSet?.reps ?? previous[sets.length]?.reps ?? target?.repMin ?? 8),
-    minutes: formatWeight((lastEffort?.durationSeconds ?? 1200) / 60),
-    distance: formatWeight(lastEffort?.distance ?? 0),
-    effort: null,
-    note: "",
-  }
-}
-
-const draftOf = (set: ShownSet): SetDraft => ({
-  weight: formatWeight(set.weight),
-  reps: String(set.reps),
-  minutes: formatWeight((set.durationSeconds ?? 0) / 60),
-  distance: formatWeight(set.distance ?? 0),
-  effort: set.rpe,
-  note: set.note,
-})
 
 /** Which set is being changed: by its pending key while it waits to be sent, else by its id. */
 const sameSet = (a: ShownSet, b: ShownSet) => (a.pendingKey ?? a.id) === (b.pendingKey ?? b.id)
@@ -82,11 +50,18 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
   const cardio = isCardio(exercise.exerciseName)
   const loadKind = loadKindFor(exercise.exerciseName)
   const noun = cardio ? "round" : "set"
+  // Warm-ups and drop sets are extra to the sets the plan asks for.
+  const doneSets = plannedSetsDone(sets)
+  const marks = setMarks(sets)
   const change = (patch: Partial<SetDraft>) => setDraft((before) => ({ ...before, ...patch }))
   // A set that was waiting when its form opened keeps its place once it has been sent and has an id.
   const editingSentId = editing?.pendingKey == null ? null : sentSetId(editing.pendingKey)
   const isEditing = (set: ShownSet) => editing !== null && (sameSet(set, editing) || (editingSentId !== null && set.id === editingSentId))
-  const editingNumber = sets.findIndex(isEditing) + 1
+
+  const nameOf = (set: ShownSet, index: number) =>
+    SET_TYPE_INFO[setTypeOf(set)].mark === null ? `${noun} ${marks[index]}` : SET_TYPE_INFO[setTypeOf(set)].name
+
+  const editingName = sets.map((set, index) => (isEditing(set) ? nameOf(set, index) : "")).join("")
   const sending = (set: ShownSet) => set.pendingKey !== null && outbox.sending === set.pendingKey
 
   const startEditing = (set: ShownSet) => {
@@ -115,6 +90,7 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
             durationSeconds: values.durationSeconds ?? null,
             distance: values.distance ?? null,
             note: values.note ?? "",
+            type: values.type ?? item.type,
           }
         : item,
     )
@@ -138,7 +114,7 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
 
     const timed = cardio ? { durationSeconds: Math.round((parsedMinutes ?? 0) * 60), distance: parsedDistance || null } : {}
 
-    return { weight: parsedWeight, reps: Math.round(parsedReps), rpe: draft.effort, note: draft.note.trim(), ...timed }
+    return { weight: parsedWeight, reps: Math.round(parsedReps), rpe: draft.effort, note: draft.note.trim(), type: draft.type, ...timed }
   }
 
   const log = () => {
@@ -150,9 +126,9 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
     logSet({ workoutId, exerciseId: exercise.exerciseId, set })
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
     setAddingExtra(false)
-    setDraft((before) => ({ ...before, effort: null, note: "" }))
+    setDraft((before) => draftAfterLogging(before, exercise))
     setNoteOpen(false)
-    startRest(target?.restSeconds ?? 120, exercise.exerciseName)
+    startRest(restAfterSet(draft.type, target?.restSeconds ?? 120), exercise.exerciseName)
   }
 
   const save = (set: ShownSet) => {
@@ -179,7 +155,7 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
   }
 
   const formOpen = editing !== null || !(done || skipped) || addingExtra
-  const left = prescribed - sets.length
+  const left = prescribed - doneSets
   const openNote = () => navigation.navigate("ExerciseNote", { workoutId, exerciseId: exercise.exerciseId })
 
   return (
@@ -236,7 +212,7 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
             {Array.from({ length: prescribed }, (_, index) => index).map((index) => (
               <View
                 key={index}
-                className={cn("h-1.5 w-4 rounded-full", index < sets.length ? "bg-accent" : skipped ? "bg-amber-300/60" : "bg-line")}
+                className={cn("h-1.5 w-4 rounded-full", index < doneSets ? "bg-accent" : skipped ? "bg-amber-300/60" : "bg-line")}
               />
             ))}
           </View>
@@ -250,7 +226,7 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
       ) : null}
       {previous.length > 0 ? (
         <Text className="pt-3 text-sm tabular-nums text-faint">
-          Last time <Text className="text-sm text-muted">{previous.map((set) => formatSet(set, unit)).join(cardio ? ", " : "  ")}</Text>
+          Last time <Text className="text-sm text-muted">{previous.map((set) => formatTypedSet(set, unit)).join(cardio ? ", " : "  ")}</Text>
         </Text>
       ) : null}
       {target?.notes ? <Text className="pt-1 text-sm text-muted">{target.notes}</Text> : null}
@@ -275,15 +251,15 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
                 <View className="flex-row items-center justify-between gap-2">
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`Change ${noun} ${index + 1}`}
+                    accessibilityLabel={`Change ${nameOf(set, index)}`}
                     testID={testIds.workout.editSet}
                     disabled={sending(set)}
                     onPress={() => (editingThis ? stopEditing() : startEditing(set))}
                     className="min-h-11 flex-1 flex-row items-center gap-3"
                   >
-                    <Display className="w-4 text-lg text-faint">{index + 1}</Display>
+                    <Display className="w-4 text-lg text-faint">{marks[index]}</Display>
                     {set.durationSeconds === null ? (
-                      <Display className="text-2xl tabular-nums">
+                      <Display className={cn("text-2xl tabular-nums", setTypeOf(set) === "warmup" && "text-muted")}>
                         {formatWeight(set.weight)}
                         <Display className="text-base text-muted">{` ${unit} × `}</Display>
                         {set.reps}
@@ -291,12 +267,14 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
                     ) : (
                       <Display className="text-2xl tabular-nums">{formatSet(set, unit)}</Display>
                     )}
+                    {setTypeOf(set) === "failure" ? <Text className="text-sm text-muted">to failure</Text> : null}
                     {set.rpe === null ? null : <Text className="text-sm text-muted">RPE {formatWeight(set.rpe)}</Text>}
                     {set.pendingKey === null ? null : <Text className="text-xs text-faint">Saved on phone</Text>}
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`Remove ${noun} ${index + 1}`}
+                    accessibilityLabel={`Remove ${nameOf(set, index)}`}
+                    testID={testIds.workout.removeSet}
                     // A set cannot be taken back in the moment it is being sent.
                     disabled={sending(set)}
                     onPress={() => remove(set)}
@@ -318,8 +296,14 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
         <View className="mt-4 gap-3">
           {editing === null ? null : (
             <Eyebrow className="text-xs text-accent">
-              Changing {noun} {editingNumber}
+              Changing {editingName}
             </Eyebrow>
+          )}
+          {cardio ? null : (
+            <SetTypePicker
+              value={draft.type}
+              onChange={(type) => (editing === null ? setDraft(draftWithType(draft, type, exercise)) : change({ type }))}
+            />
           )}
           {cardio ? (
             <View className="flex-row gap-2">
@@ -347,7 +331,9 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
           ) : null}
           {editing === null ? (
             <Button testID={testIds.workout.logSet} variant={current || done ? "primary" : "secondary"} onPress={log}>
-              {`Log ${noun} ${sets.length + 1}${prescribed > 0 && sets.length < prescribed ? ` of ${prescribed}` : ""}`}
+              {SET_TYPE_INFO[draft.type].mark === null
+                ? `Log ${noun} ${doneSets + 1}${doneSets < prescribed ? ` of ${prescribed}` : ""}`
+                : `Log ${SET_TYPE_INFO[draft.type].name}`}
             </Button>
           ) : (
             <View className="flex-row gap-2">
@@ -355,7 +341,7 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
                 Cancel
               </Button>
               <Button testID={testIds.workout.saveSet} variant="primary" className="flex-1" onPress={() => save(editing)}>
-                {`Save ${noun} ${editingNumber}`}
+                {`Save ${editingName}`}
               </Button>
             </View>
           )}
@@ -412,7 +398,7 @@ export function ExerciseCard({ exercise, position, state, unit, workoutId }: Exe
       ) : (
         <View className="mt-2 flex-row gap-2">
           <Button variant="ghost" className="flex-1 px-2" labelClassName="text-sm" onPress={() => setAddingExtra(true)}>
-            {done ? `Add another ${noun}` : `Log ${noun} ${sets.length + 1} of ${prescribed} after all`}
+            {done ? `Add another ${noun}` : `Log ${noun} ${doneSets + 1} of ${prescribed} after all`}
           </Button>
           <Button testID={testIds.workout.editExerciseNote} variant="ghost" className="px-3" labelClassName="text-sm" onPress={openNote}>
             {exercise.note === "" ? "Add note" : "Edit note"}

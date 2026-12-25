@@ -81,6 +81,27 @@ describe("a tour of the main screens", { serial: true, requires: ["device"] }, (
     await expect(screen.getByTestId(testIds.today.mini("Push-Up"))).toBeVisible()
   })
 
+  test("logs a warm-up in an open workout, then takes it out and leaves no workout behind", async ({ app, device, screen }) => {
+    await screen.getByTestId(testIds.today.startOpenWorkout).tap()
+    await screen.getByTestId(testIds.workout.addExercise).tap()
+    await screen.getByTestId(testIds.exercisePicker.search).fill("Squat")
+    await device.dismissKeyboard()
+    await screen.getByTestId(testIds.exercisePicker.option("Squat")).tap()
+
+    const card = screen.getByTestId(testIds.workout.exercise("Squat"))
+
+    await card.getByTestId(testIds.workout.setType("warmup")).tap()
+    await expect(card.getByTestId(testIds.workout.setType("warmup"))).toBeSelected()
+    await card.getByTestId(testIds.workout.logSet).tap()
+    await expect(card.getByTestId(testIds.workout.set(1))).toBeVisible()
+    await app.screenshot("02c-warm-up")
+
+    await card.getByTestId(testIds.workout.removeSet).tap()
+    await expect(card.getByTestId(testIds.workout.set(1))).toHaveCount(0)
+    await screen.getByTestId(testIds.workout.finish).tap()
+    await expect(screen.getByTestId(testIds.today.startOpenWorkout)).toBeVisible()
+  })
+
   test("opens the plan", async ({ app, screen }) => {
     await screen.getByTestId(testIds.nav.tab("plan")).tap()
 

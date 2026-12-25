@@ -27,6 +27,7 @@ import {
   type StreakGoal,
   type WorkoutKind,
 } from "~/domain/streaks"
+import type { SetType } from "~/domain/sets"
 import { Invalid, NotFound } from "./errors"
 
 // ---------------------------------------------------------------- models
@@ -111,6 +112,7 @@ export interface WorkoutSet {
   readonly distance: number | null
   /** What the user wrote on the set while doing it. Empty when nothing. */
   readonly note: string
+  readonly type: SetType
 }
 
 export interface Workout {
@@ -122,6 +124,7 @@ export interface Workout {
   readonly notes: string
 }
 
+/** The totals leave warm-ups out. */
 export interface WorkoutSummary extends Workout {
   readonly setCount: number
   readonly volume: number
@@ -152,6 +155,8 @@ export interface CoachNote {
   readonly createdAt: number
 }
 
+export type PreviousSet = Pick<WorkoutSet, "weight" | "reps" | "durationSeconds" | "distance" | "type">
+
 export interface WorkoutExercise {
   readonly exerciseId: number
   readonly exerciseName: string
@@ -161,8 +166,8 @@ export interface WorkoutExercise {
   readonly swappedFrom: string | null
   /** What the user wrote on this exercise during this workout. Empty when nothing. */
   readonly note: string
-  /** What was done for this exercise in the most recent earlier workout. */
-  readonly previous: ReadonlyArray<Pick<WorkoutSet, "weight" | "reps" | "durationSeconds" | "distance">>
+  /** What was done for this exercise in the most recent earlier workout, without its warm-ups. */
+  readonly previous: ReadonlyArray<PreviousSet>
 }
 
 /** Heart rate and energy from Apple Health, for a workout a Health workout was recorded during. */
@@ -197,6 +202,9 @@ const toPlanExercise = (row: PlanExerciseRow): PlanExercise => ({
 const PLAN_EXERCISE_COLUMNS = `pe.id, pe.plan_day_id, pe.exercise_id, e.name AS exercise_name, e.muscle_group,
   pe.position, pe.sets, pe.rep_min, pe.rep_max, pe.target_weight, pe.increment, pe.rest_seconds, pe.notes,
   pe.auto_progress, pe.miss_streak`
+
+/** Whether a workout_sets row counts in totals, charts and bests: anything but a warm-up (countsInTotals in src/domain/sets.ts). */
+const COUNTED = `s.set_type != 'warmup'`
 
 const checkRepRange = (repMin: number, repMax: number) =>
   repMin > repMax
@@ -610,7 +618,7 @@ const workoutSets = Effect.fn("workoutSets")(function* (workoutId: number) {
 
   return yield* sql<WorkoutSet & { exerciseName: string }>`
     SELECT s.id, s.exercise_id, e.name AS exercise_name, s.plan_exercise_id, s.set_number, s.weight, s.reps, s.rpe,
-      s.duration_seconds, s.distance, s.note
+      s.duration_seconds, s.distance, s.note, s.set_type AS type
     FROM workout_sets s JOIN exercises e ON e.id = s.exercise_id
     WHERE s.workout_id = ${workoutId} ORDER BY s.set_number, s.id`
 })
@@ -619,12 +627,12 @@ const previousSets = Effect.fn("previousSets")(function* (exerciseId: number, be
   const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  return yield* sql<Pick<WorkoutSet, "weight" | "reps" | "durationSeconds" | "distance">>`
-    SELECT s.weight, s.reps, s.duration_seconds, s.distance FROM workout_sets s
-    WHERE s.exercise_id = ${exerciseId} AND s.workout_id = (
+  return yield* sql<PreviousSet>`
+    SELECT s.weight, s.reps, s.duration_seconds, s.distance, s.set_type AS type FROM workout_sets s
+    WHERE s.exercise_id = ${exerciseId} AND ${sql.unsafe(COUNTED)} AND s.workout_id = (
       SELECT w.id FROM workouts w JOIN workout_sets s2 ON s2.workout_id = w.id
       WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND w.started_at < ${before.startedAt}
-        AND s2.exercise_id = ${exerciseId}
+        AND s2.exercise_id = ${exerciseId} AND s2.set_type != 'warmup'
       ORDER BY w.started_at DESC LIMIT 1)
     ORDER BY s.set_number, s.id`
 })
@@ -656,7 +664,7 @@ const recordExerciseIds = Effect.fn("recordExerciseIds")(function* (workout: Wor
       MAX(CASE WHEN w.started_at < ${workout.startedAt}
         THEN s.weight * (1 + CASE WHEN s.reps > 1 THEN s.reps / 30.0 ELSE 0 END) END) AS before
     FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
-    WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL
+    WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND ${sql.unsafe(COUNTED)}
       AND s.exercise_id IN (SELECT exercise_id FROM workout_sets WHERE workout_id = ${workout.id})
     GROUP BY s.exercise_id`
 
@@ -747,6 +755,7 @@ export const getWorkoutDetail = Effect.fn("getWorkoutDetail")(function* (workout
                   durationSeconds: set.durationSeconds,
                   distance: set.distance,
                   note: set.note,
+                  type: set.type,
                 },
               ]
             : [],
@@ -811,12 +820,13 @@ export const logSet = Effect.fn("logSet")(function* (
   const rows = yield* sql<{ id: number }>`
     INSERT INTO workout_sets
       (workout_id, exercise_id, plan_exercise_id, set_number, weight, reps, rpe, duration_seconds, distance,
-        note, client_key, created_at)
+        note, set_type, client_key, created_at)
     VALUES (${workout.id}, ${input.exerciseId}, ${planExercises[0]?.id ?? null},
       (SELECT COALESCE(MAX(set_number), 0) + 1 FROM workout_sets
         WHERE workout_id = ${workout.id} AND exercise_id = ${input.exerciseId}),
       ${input.weight}, ${input.reps}, ${input.rpe ?? null}, ${input.durationSeconds ?? null},
-      ${input.distance || null}, ${input.note?.trim() ?? ""}, ${clientKey}, ${yield* now})
+      ${input.distance || null}, ${input.note?.trim() ?? ""}, ${input.type ?? "working"}, ${clientKey},
+      ${yield* now})
     RETURNING id`
 
   return rows[0]!.id
@@ -941,7 +951,7 @@ export const updateSet = Effect.fn("updateSet")(function* (setId: number, input:
   const set = yield* ownedSet(setId)
   yield* sql`UPDATE workout_sets SET weight = ${input.weight}, reps = ${input.reps}, rpe = ${input.rpe ?? null},
     duration_seconds = ${input.durationSeconds ?? null}, distance = ${input.distance || null},
-    note = ${input.note?.trim() ?? ""}
+    note = ${input.note?.trim() ?? ""}, set_type = COALESCE(${input.type ?? null}, set_type)
     WHERE id = ${set.id}`
 })
 
@@ -1051,7 +1061,7 @@ export const getWorkoutTotals = Effect.fn("getWorkoutTotals")(function* () {
 
   const [totals] = yield* sql<WorkoutTotals>`
     SELECT COUNT(DISTINCT w.id) AS workouts, COUNT(s.id) AS sets, COALESCE(SUM(s.weight * s.reps), 0) AS volume
-    FROM workouts w LEFT JOIN workout_sets s ON s.workout_id = w.id
+    FROM workouts w LEFT JOIN workout_sets s ON s.workout_id = w.id AND ${sql.unsafe(COUNTED)}
     WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL`
 
   return totals ?? { workouts: 0, sets: 0, volume: 0 }
@@ -1064,7 +1074,7 @@ export const listWorkouts = Effect.fn("listWorkouts")(function* (limit: number) 
   return yield* sql<WorkoutSummary>`
     SELECT w.id, w.plan_day_id, w.name, w.started_at, w.finished_at, w.notes,
       COUNT(s.id) AS set_count, COALESCE(SUM(s.weight * s.reps), 0) AS volume
-    FROM workouts w LEFT JOIN workout_sets s ON s.workout_id = w.id
+    FROM workouts w LEFT JOIN workout_sets s ON s.workout_id = w.id AND ${sql.unsafe(COUNTED)}
     WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL
     GROUP BY w.id ORDER BY w.started_at DESC LIMIT ${limit}`
 })
@@ -1091,7 +1101,7 @@ export const listActivity = Effect.fn("listActivity")(function* () {
 
   const rows = yield* sql<Omit<ActivityEntry, "kind"> & { readonly exerciseNames: string | null }>`
     SELECT w.started_at, COALESCE(SUM(s.weight * s.reps), 0) AS volume, ${sql.unsafe(EXERCISE_NAMES)}
-    FROM workouts w LEFT JOIN workout_sets s ON s.workout_id = w.id AND w.started_at >= ${recent}
+    FROM workouts w LEFT JOIN workout_sets s ON s.workout_id = w.id AND w.started_at >= ${recent} AND ${sql.unsafe(COUNTED)}
     WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL
     GROUP BY w.id ORDER BY w.started_at`
 
@@ -1133,8 +1143,11 @@ export interface HistoryWorkout {
   }>
 }
 
-/** A set as the coach reads it. `note` is there only when the user wrote one. */
-type HistorySet = Pick<WorkoutSet, "weight" | "reps" | "rpe" | "durationSeconds" | "distance"> & { readonly note?: string }
+/** A set as the coach reads it. `note` is there only when the user wrote one, and `type` only when it is not a working set. */
+type HistorySet = Pick<WorkoutSet, "weight" | "reps" | "rpe" | "durationSeconds" | "distance"> & {
+  readonly note?: string
+  readonly type?: SetType
+}
 
 /** Finished workouts with every set, newest first. This is what the AI coach reads. */
 export const getHistory = Effect.fn("getHistory")(function* (options: {
@@ -1161,11 +1174,12 @@ export const getHistory = Effect.fn("getHistory")(function* (options: {
     durationSeconds: number | null
     distance: number | null
     note: string
+    type: SetType
     exerciseNote: string | null
   }>`
     SELECT * FROM (
       SELECT w.id, w.name, w.started_at, w.finished_at, w.notes, e.name AS exercise_name, s.id AS set_id, s.weight,
-        s.reps, s.rpe, s.duration_seconds, s.distance, s.note, n.body AS exercise_note
+        s.reps, s.rpe, s.duration_seconds, s.distance, s.note, s.set_type AS type, n.body AS exercise_note
       FROM workouts w
       JOIN workout_sets s ON s.workout_id = w.id
       JOIN exercises e ON e.id = s.exercise_id
@@ -1173,7 +1187,7 @@ export const getHistory = Effect.fn("getHistory")(function* (options: {
       WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND w.started_at >= ${options.since}
         AND (${exercise} IS NULL OR e.name = ${exercise})
       UNION ALL
-      SELECT w.id, w.name, w.started_at, w.finished_at, w.notes, e.name, NULL, 0, 0, NULL, NULL, NULL, '', n.body
+      SELECT w.id, w.name, w.started_at, w.finished_at, w.notes, e.name, NULL, 0, 0, NULL, NULL, NULL, '', 'working', n.body
       FROM workouts w
       JOIN workout_exercise_notes n ON n.workout_id = w.id
       JOIN exercises e ON e.id = n.exercise_id
@@ -1225,6 +1239,8 @@ export const getHistory = Effect.fn("getHistory")(function* (options: {
       distance: row.distance,
     }
 
+    if (row.type !== "working") set.type = row.type
+
     if (row.note !== "") set.note = row.note
 
     entry.sets.push(set)
@@ -1261,6 +1277,7 @@ const progressPoints = Effect.fn("progressPoints")(function* (exerciseId: number
     SELECT w.id AS workout_id, w.started_at, s.weight, s.reps, s.duration_seconds, s.distance
     FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
     WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND s.exercise_id = ${exerciseId}
+      AND ${sql.unsafe(COUNTED)}
     ORDER BY w.started_at, s.id`
 
   const points = new Map<number, ProgressPoint>()
@@ -1345,9 +1362,11 @@ export const logPastWorkout = Effect.fn("logPastWorkout")(function* (input: {
     for (const [index, set] of entry.sets.entries()) {
       yield* sql`
         INSERT INTO workout_sets
-          (workout_id, exercise_id, set_number, weight, reps, rpe, duration_seconds, distance, note, created_at)
+          (workout_id, exercise_id, set_number, weight, reps, rpe, duration_seconds, distance, note, set_type,
+            created_at)
         VALUES (${workoutId}, ${exerciseId}, ${index + 1}, ${set.weight}, ${set.reps}, ${set.rpe ?? null},
-          ${set.durationSeconds ?? null}, ${set.distance || null}, ${set.note?.trim() ?? ""}, ${startedAt})`
+          ${set.durationSeconds ?? null}, ${set.distance || null}, ${set.note?.trim() ?? ""},
+          ${set.type ?? "working"}, ${startedAt})`
     }
   }
 
