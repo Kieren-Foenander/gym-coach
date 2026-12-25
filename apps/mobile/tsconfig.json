@@ -11,5 +11,6 @@
       "~/*": ["../../src/*"]
     }
   },
+  "contentMappers": [{ "package": "reylo", "extensions": [".sql", ".reylo.yaml", ".reylo.yml"] }],
   "include": ["index.ts", "app.config.ts", "vitest.config.mts", "src", "test", "*.d.ts"]
 }

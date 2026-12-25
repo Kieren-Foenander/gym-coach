@@ -122,6 +122,7 @@ jobs:
       - name: Start the server
         run: |
           mkdir -p "$OUT"
+          bun run db:types
           nohup bunx alchemy dev --stage ci-ios-tour --no-input --env-file tools/e2e/e2e.env > "$OUT/server.log" 2>&1 &
           for i in $(seq 1 90); do
             curl -sf -X POST "$EXPO_PUBLIC_GYM_SERVER_URL/api/v1/account/signup-status" > /dev/null && exit 0

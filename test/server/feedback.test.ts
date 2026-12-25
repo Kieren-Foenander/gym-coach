@@ -1,5 +1,5 @@
 import { SqliteClient } from "@effect/sql-sqlite-node"
-import { Layer, Option, Schema, String as Str } from "effect"
+import { Layer, Option, Schema } from "effect"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { userById } from "~/server/auth"
 import { mcpHandlerFor } from "~/server/mcp"
@@ -33,7 +33,7 @@ const signUp = async (email: string) => {
 beforeAll(async () => {
   server = makeServer()
   handleMcpRequest = mcpHandlerFor({
-    db: SqliteClient.layer({ filename: server.filename, transformResultNames: Str.snakeToCamel }).pipe(Layer.orDie),
+    db: SqliteClient.layer({ filename: server.filename }).pipe(Layer.orDie),
     stage: "prod",
     braintrust: Option.some({ apiKey: "test-key", projectId: "test-project" }),
   })

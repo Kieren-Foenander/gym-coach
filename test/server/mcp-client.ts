@@ -1,5 +1,5 @@
 import { SqliteClient } from "@effect/sql-sqlite-node"
-import { Layer, Option, Schema, String as Str } from "effect"
+import { Layer, Option, Schema } from "effect"
 import { userById } from "~/server/auth"
 import { mcpHandlerFor } from "~/server/mcp"
 import type { TestServer } from "./harness"
@@ -19,7 +19,7 @@ const Answer = Schema.Struct({
 /** Calls the MCP server's tools (src/server/mcp.ts) as an AI app connected to an account does. */
 export const mcpFor = async (server: TestServer, email: string) => {
   const handle = mcpHandlerFor({
-    db: SqliteClient.layer({ filename: server.filename, transformResultNames: Str.snakeToCamel }).pipe(Layer.orDie),
+    db: SqliteClient.layer({ filename: server.filename }).pipe(Layer.orDie),
     stage: "test",
     braintrust: Option.none(),
   })

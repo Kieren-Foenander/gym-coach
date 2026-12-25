@@ -1,5 +1,5 @@
 import { Array as Arr, Clock, Effect } from "effect"
-import { SqlClient } from "effect/sql"
+import { effect } from "reylo/effect"
 import {
   activityName,
   bodyValueFor,
@@ -10,6 +10,22 @@ import {
 } from "~/domain/health"
 import type { HealthImport } from "~/domain/schema"
 import { CurrentUser, ensureExercise } from "./repo"
+import healthCardioSetAdd from "./sql/health/cardio_set_add.sql"
+import healthDailyClear from "./sql/health/daily_clear.sql"
+import healthDailyList from "./sql/health/daily_list.sql"
+import healthDailySave from "./sql/health/daily_save.sql"
+import healthLoggedSetsDelete from "./sql/health/logged_sets_delete.sql"
+import healthLoggedWorkoutsDelete from "./sql/health/logged_workouts_delete.sql"
+import healthMeasurementsAdd from "./sql/health/measurements_add.sql"
+import healthMeasurementsDelete from "./sql/health/measurements_delete.sql"
+import healthWorkoutAdd from "./sql/health/workout_add.sql"
+import healthWorkoutLog from "./sql/health/workout_log.sql"
+import healthWorkoutOverlapping from "./sql/health/workout_overlapping.sql"
+import healthWorkoutsDelete from "./sql/health/workouts_delete.sql"
+import healthWorkoutsKnown from "./sql/health/workouts_known.sql"
+import healthWorkoutsList from "./sql/health/workouts_list.sql"
+import healthWorkoutsMadeFrom from "./sql/health/workouts_made_from.sql"
+import healthWorkoutsOrphaned from "./sql/health/workouts_orphaned.sql"
 
 /**
  * What the iPhone app brings in from Apple Health, and reading it back. Everything is keyed
@@ -21,11 +37,6 @@ const DAY_MS = 86_400_000
 
 /** A workout in the app nobody finished counts as lasting this long, so it cannot swallow every later Health workout. */
 const UNFINISHED_SPAN_MS = 4 * 3_600_000
-
-// D1 takes at most 100 values in one statement. These keep each insert under that.
-const BODY_ROWS_PER_INSERT = 18
-const DAILY_ROWS_PER_INSERT = 24
-const IDS_PER_STATEMENT = 90
 
 type HealthWorkoutInput = NonNullable<HealthImport["workouts"]>[number]
 
@@ -39,81 +50,70 @@ export interface HealthImportResult {
 }
 
 const removeDeleted = Effect.fn("removeDeleted")(function* (ids: ReadonlyArray<string>) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
-  for (const chunk of Arr.chunksOf(ids, IDS_PER_STATEMENT)) {
-    yield* sql`DELETE FROM body_measurements WHERE user_id = ${user.id} AND ${sql.in("health_id", chunk)}`
+  if (ids.length === 0) return
 
-    // A workout made from a Health workout goes with it. One logged in the app only loses the link.
-    const made = yield* sql<{ id: number }>`
-      SELECT w.id FROM health_workouts h JOIN workouts w ON w.id = h.workout_id
-      WHERE h.user_id = ${user.id} AND w.source = 'health' AND ${sql.in("h.health_id", chunk)}`
+  const healthIds = [...ids]
 
-    yield* sql`DELETE FROM health_workouts WHERE user_id = ${user.id} AND ${sql.in("health_id", chunk)}`
+  yield* effect(healthMeasurementsDelete, { userId: user.id, healthIds })
 
-    // Unless another copy of it (from a second app writing to Health, say) is still there.
-    const orphaned =
-      made.length === 0
-        ? []
-        : yield* sql<{ id: number }>`
-            SELECT id FROM workouts w WHERE ${sql.in("w.id", made.map((row) => row.id))}
-              AND NOT EXISTS (SELECT 1 FROM health_workouts h WHERE h.workout_id = w.id)`
+  // A workout made from a Health workout goes with it. One logged in the app only loses the link.
+  const made = yield* effect(healthWorkoutsMadeFrom, { userId: user.id, healthIds })
 
-    if (orphaned.length > 0) {
-      const ids = orphaned.map((row) => row.id)
-      yield* sql`DELETE FROM workout_sets WHERE ${sql.in("workout_id", ids)}`
-      yield* sql`DELETE FROM workouts WHERE user_id = ${user.id} AND ${sql.in("id", ids)}`
-    }
+  yield* effect(healthWorkoutsDelete, { userId: user.id, healthIds })
+
+  if (made.length === 0) return
+
+  // Unless another copy of it (from a second app writing to Health, say) is still there.
+  const orphaned = yield* effect(healthWorkoutsOrphaned, { ids: made.map((row) => row.id) })
+
+  if (orphaned.length > 0) {
+    const workoutIds = orphaned.map((row) => row.id)
+
+    yield* effect(healthLoggedSetsDelete, { workoutIds })
+    yield* effect(healthLoggedWorkoutsDelete, { userId: user.id, ids: workoutIds })
   }
 })
 
 /** The workout in the log that overlaps this span the most, if any does. */
 const overlappingWorkout = Effect.fn("overlappingWorkout")(function* (startedAt: number, endedAt: number) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<{ id: number }>`
-    SELECT id FROM (
-      SELECT id, started_at, COALESCE(finished_at, started_at + ${UNFINISHED_SPAN_MS}) AS ended_at
-      FROM workouts WHERE user_id = ${user.id} AND started_at < ${endedAt}
-    )
-    WHERE ended_at > ${startedAt}
-    ORDER BY MIN(ended_at, ${endedAt}) - MAX(started_at, ${startedAt}) DESC LIMIT 1`
+  const overlapping = yield* effect(healthWorkoutOverlapping, { userId: user.id, startedAt, endedAt, unfinishedSpan: UNFINISHED_SPAN_MS })
 
-  return rows[0]?.id ?? null
+  return overlapping?.id ?? null
 })
 
 /** Logs a cardio workout from Health as a finished workout with one timed set. */
 const logCardio = Effect.fn("logCardio")(function* (workout: HealthWorkoutInput, exercise: string, exerciseId: number) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
   const distance = workout.distanceMeters ? distanceFor(workout.distanceMeters, user.unit) : null
 
-  const rows = yield* sql<{ id: number }>`
-    INSERT INTO workouts (user_id, plan_day_id, name, started_at, finished_at, notes, source)
-    VALUES (${user.id}, ${null}, ${exercise}, ${workout.startedAt}, ${workout.endedAt}, ${"From Apple Health"}, ${"health"})
-    RETURNING id`
+  const logged = yield* effect(healthWorkoutLog, {
+    userId: user.id,
+    name: exercise,
+    startedAt: workout.startedAt,
+    finishedAt: workout.endedAt,
+  })
 
-  const workoutId = rows[0]!.id
+  yield* effect(healthCardioSetAdd, {
+    workoutId: logged.id,
+    exerciseId,
+    durationSeconds: Math.max(1, workout.durationSeconds),
+    distance: distance || null,
+    createdAt: workout.endedAt,
+  })
 
-  yield* sql`
-    INSERT INTO workout_sets (workout_id, exercise_id, set_number, weight, reps, duration_seconds, distance, created_at)
-    VALUES (${workoutId}, ${exerciseId}, 1, 0, 0, ${Math.max(1, workout.durationSeconds)}, ${distance || null},
-      ${workout.endedAt})`
-
-  return workoutId
+  return logged.id
 })
 
 const importWorkouts = Effect.fn("importWorkouts")(function* (workouts: ReadonlyArray<HealthWorkoutInput>) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
   if (!Arr.isReadonlyArrayNonEmpty(workouts)) return { added: 0, logged: 0 }
 
-  const known = yield* sql<{ healthId: string }>`
-    SELECT health_id FROM health_workouts
-    WHERE user_id = ${user.id} AND ${sql.in("health_id", workouts.map((workout) => workout.healthId))}`
+  const known = yield* effect(healthWorkoutsKnown, { userId: user.id, healthIds: workouts.map((workout) => workout.healthId) })
 
   const seen = new Set(known.map((row) => row.healthId))
   const exerciseIds = new Map<string, number>()
@@ -134,12 +134,16 @@ const importWorkouts = Effect.fn("importWorkouts")(function* (workouts: Readonly
       workoutId = yield* logCardio(workout, exercise, exerciseId)
     }
 
-    yield* sql`
-      INSERT INTO health_workouts
-        (user_id, health_id, workout_id, activity, started_at, ended_at, energy_kcal, avg_heart_rate)
-      VALUES (${user.id}, ${workout.healthId}, ${workoutId}, ${workout.activity}, ${workout.startedAt}, ${workout.endedAt},
-        ${workout.energyKcal ?? null}, ${workout.avgHeartRate ?? null})
-      ON CONFLICT (user_id, health_id) DO NOTHING`
+    yield* effect(healthWorkoutAdd, {
+      userId: user.id,
+      healthId: workout.healthId,
+      workoutId,
+      activity: workout.activity,
+      startedAt: workout.startedAt,
+      endedAt: workout.endedAt,
+      energyKcal: workout.energyKcal ?? null,
+      avgHeartRate: workout.avgHeartRate ?? null,
+    })
 
     added += 1
 
@@ -151,49 +155,30 @@ const importWorkouts = Effect.fn("importWorkouts")(function* (workouts: Readonly
 
 /** Adds what the phone found in Health. Records already here are left as they are. */
 export const importHealth = Effect.fn("importHealth")(function* (input: HealthImport) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
   yield* removeDeleted(input.deleted ?? [])
 
-  let measurements = 0
+  const samples = (input.body ?? []).map((sample) => ({
+    kind: sample.kind,
+    value: bodyValueFor(sample.kind, sample.value, user.unit),
+    measured_at: sample.measuredAt,
+    health_id: sample.healthId,
+  }))
 
-  for (const chunk of Arr.chunksOf(input.body ?? [], BODY_ROWS_PER_INSERT)) {
-    const rows = Arr.map(chunk, (sample) => ({
-      user_id: user.id,
-      kind: sample.kind,
-      value: bodyValueFor(sample.kind, sample.value, user.unit),
-      measured_at: sample.measuredAt,
-      health_id: sample.healthId,
-    }))
-
-    const inserted = yield* sql<{ id: number }>`INSERT OR IGNORE INTO body_measurements ${sql.insert(rows)} RETURNING id`
-    measurements += inserted.length
-  }
-
+  const measurements = samples.length === 0 ? [] : yield* effect(healthMeasurementsAdd, { userId: user.id, samples })
   const workouts = yield* importWorkouts(input.workouts ?? [])
   const daily = input.daily ?? []
   // A 0 means nothing was recorded that day, such as food deleted again in a tracker, so the day's number goes.
-  const cleared = daily.filter((reading) => reading.value === 0)
-  const kept = daily.filter((reading) => reading.value !== 0)
+  const cleared = daily.flatMap(({ day, metric, value }) => (value === 0 ? [{ day, metric }] : []))
+  const kept = daily.flatMap(({ day, metric, value }) => (value === 0 ? [] : [{ user_id: user.id, day, metric, value }]))
 
-  for (const metric of new Set(cleared.map((reading) => reading.metric))) {
-    const days = cleared.flatMap((reading) => (reading.metric === metric ? [reading.day] : []))
+  if (cleared.length > 0) yield* effect(healthDailyClear, { userId: user.id, readings: cleared })
 
-    for (const chunk of Arr.chunksOf(days, IDS_PER_STATEMENT)) {
-      yield* sql`DELETE FROM health_daily WHERE user_id = ${user.id} AND metric = ${metric} AND ${sql.in("day", chunk)}`
-    }
-  }
-
-  for (const chunk of Arr.chunksOf(kept, DAILY_ROWS_PER_INSERT)) {
-    const rows = Arr.map(chunk, (reading) => ({ user_id: user.id, day: reading.day, metric: reading.metric, value: reading.value }))
-
-    yield* sql`INSERT INTO health_daily ${sql.insert(rows)}
-      ON CONFLICT (user_id, day, metric) DO UPDATE SET value = excluded.value`
-  }
+  if (kept.length > 0) yield* effect(healthDailySave, { readings: kept })
 
   return {
-    measurements,
+    measurements: measurements.length,
     workouts: workouts.added,
     logged: workouts.logged,
     days: new Set(daily.map((reading) => reading.day)).size,
@@ -202,12 +187,16 @@ export const importHealth = Effect.fn("importHealth")(function* (input: HealthIm
 
 /** Daily readings from the last `days` days, oldest first. */
 export const listHealthDaily = Effect.fn("listHealthDaily")(function* (days: number) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
   const since = new Date((yield* Clock.currentTimeMillis) - days * DAY_MS).toISOString().slice(0, 10)
 
-  return yield* sql<HealthReading>`
-    SELECT day, metric, value FROM health_daily WHERE user_id = ${user.id} AND day >= ${since} ORDER BY day, metric`
+  const rows = yield* effect(healthDailyList, { userId: user.id, since })
+
+  return rows.map((row): HealthReading => ({
+    ...row,
+    // SAFETY: health_daily is written only with a metric from HealthImport's schema.
+    metric: row.metric as HealthMetric,
+  }))
 })
 
 export interface HealthWorkoutEntry {
@@ -222,22 +211,9 @@ export interface HealthWorkoutEntry {
 
 /** Every workout Health recorded in the last `days` days, newest first, including ones the log does not show. */
 export const listHealthWorkouts = Effect.fn("listHealthWorkouts")(function* (days: number) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
   const since = (yield* Clock.currentTimeMillis) - days * DAY_MS
-
-  const rows = yield* sql<{
-    activity: number
-    startedAt: number
-    endedAt: number
-    energyKcal: number | null
-    avgHeartRate: number | null
-    workoutName: string | null
-  }>`
-    SELECT h.activity, h.started_at, h.ended_at, h.energy_kcal, h.avg_heart_rate, w.name AS workout_name
-    FROM health_workouts h LEFT JOIN workouts w ON w.id = h.workout_id
-    WHERE h.user_id = ${user.id} AND h.started_at >= ${since}
-    ORDER BY h.started_at DESC LIMIT 200`
+  const rows = yield* effect(healthWorkoutsList, { userId: user.id, since })
 
   return rows.map(
     (row): HealthWorkoutEntry => ({
@@ -246,7 +222,7 @@ export const listHealthWorkouts = Effect.fn("listHealthWorkouts")(function* (day
       minutes: Math.round((row.endedAt - row.startedAt) / 60_000),
       energyKcal: row.energyKcal === null ? null : Math.round(row.energyKcal),
       avgHeartRate: row.avgHeartRate === null ? null : Math.round(row.avgHeartRate),
-      loggedAs: row.workoutName,
+      loggedAs: row.loggedAs,
     }),
   )
 })

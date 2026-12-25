@@ -11,3 +11,6 @@ tools/mannequin/renders/
 
 # e2e run output: reports, traces, screenshots and its replay cache
 .e2e/
+
+# The schema file `bun run db:types` builds for Reylo, and its cache.
+/reylo/

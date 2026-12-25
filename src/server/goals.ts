@@ -1,5 +1,5 @@
 import { Clock, Effect } from "effect"
-import { SqlClient } from "effect/sql"
+import { effect } from "reylo/effect"
 import { daysAround } from "~/domain/days"
 import {
   fixedDirection,
@@ -18,6 +18,13 @@ import { estimateOneRepMax } from "~/domain/progression"
 import type { GoalInput, GoalPatch } from "~/domain/schema"
 import { Invalid, NotFound } from "./errors"
 import { CurrentUser, ensureExercise } from "./repo"
+import goalAdd from "./sql/goals/add.sql"
+import goalDelete from "./sql/goals/delete.sql"
+import goalList from "./sql/goals/list.sql"
+import goalReadingsBody from "./sql/goals/readings_body.sql"
+import goalReadingsCardio from "./sql/goals/readings_cardio.sql"
+import goalReadingsSets from "./sql/goals/readings_sets.sql"
+import goalUpdate from "./sql/goals/update.sql"
 
 /** Goals with a target and a date. The rules are in src/domain/goals.ts; this keeps them and reads their progress from the log. */
 
@@ -31,36 +38,27 @@ const NEARLY = 0.98
  * its workout started, so a goal set mid-workout has the sets before it as its start and those after as progress.
  */
 const readingsFor = Effect.fn("readingsFor")(function* (goal: Pick<GoalRow, "metric" | "exerciseId" | "distance">) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
   if (goal.exerciseId === null) {
-    return yield* sql<GoalReading>`
-      SELECT value, measured_at AS date FROM body_measurements
-      WHERE user_id = ${user.id} AND kind = ${goal.metric} ORDER BY measured_at, id`
+    return yield* effect(goalReadingsBody, { userId: user.id, kind: goal.metric })
   }
 
   // A longer session counts at its average pace, so a 10 km run says something about a 5 km goal.
   if (goal.metric === "cardioTime") {
     const distance = goal.distance ?? 0
 
-    const rows = yield* sql<GoalReading>`
-      SELECT s.duration_seconds * ${distance} / s.distance AS value, s.created_at AS date
-      FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
-      WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND s.exercise_id = ${goal.exerciseId}
-        AND s.set_type != 'warmup' AND s.duration_seconds > 0 AND s.distance > 0 AND s.distance >= ${distance * NEARLY}
-      ORDER BY s.created_at, s.id`
+    const rows = yield* effect(goalReadingsCardio, {
+      userId: user.id,
+      exerciseId: goal.exerciseId,
+      distance,
+      atLeast: distance * NEARLY,
+    })
 
     return rows.map((row): GoalReading => ({ ...row, value: Math.round(row.value) }))
   }
 
-  // A weight no rep went up with says nothing about what can be lifted. A timed carry has a time instead.
-  const sets = yield* sql<{ weight: number; reps: number; date: number }>`
-    SELECT s.weight, s.reps, s.created_at AS date
-    FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
-    WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND s.exercise_id = ${goal.exerciseId}
-      AND s.set_type != 'warmup' AND s.weight > 0 AND (s.reps > 0 OR s.duration_seconds > 0 OR s.distance > 0)
-    ORDER BY s.created_at, s.id`
+  const sets = yield* effect(goalReadingsSets, { userId: user.id, exerciseId: goal.exerciseId })
 
   return sets.map((set): GoalReading => ({
     value: goal.metric === "topSet" ? set.weight : estimateOneRepMax(set.weight, set.reps),
@@ -76,13 +74,17 @@ const withProgress = Effect.fn("withProgress")(function* (row: GoalRow) {
 })
 
 const goalRows = Effect.fn("goalRows")(function* () {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
-  return yield* sql<GoalRow>`
-    SELECT g.id, g.metric, g.direction, g.exercise_id, e.name AS exercise_name, g.distance, g.target, g.start_day, g.target_day, g.created_at
-    FROM goals g LEFT JOIN exercises e ON e.id = g.exercise_id
-    WHERE g.user_id = ${user.id} ORDER BY g.target_day, g.id`
+  const rows = yield* effect(goalList, { userId: user.id })
+
+  return rows.map((row): GoalRow => ({
+    ...row,
+    // SAFETY: goals are written only with a metric from GoalInput's schema.
+    metric: row.metric as GoalMetric,
+    // SAFETY: goals are written only with a direction from createGoal and updateGoal, which take no other.
+    direction: row.direction as GoalDirection,
+  }))
 })
 
 const ownedGoal = Effect.fn("ownedGoal")(function* (goalId: number) {
@@ -133,7 +135,6 @@ const directionFor = Effect.fn("directionFor")(function* (input: GoalInput, star
 })
 
 export const createGoal = Effect.fn("createGoal")(function* (day: string, input: GoalInput) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
   const timed = input.metric === "cardioTime"
   const distance = timed ? (input.distance ?? null) : null
@@ -166,12 +167,19 @@ export const createGoal = Effect.fn("createGoal")(function* (day: string, input:
 
   yield* checkTarget({ metric: input.metric, direction, target: input.target }, [start])
 
-  const rows = yield* sql<{ id: number }>`
-    INSERT INTO goals (user_id, metric, direction, exercise_id, distance, target, start_day, target_day, created_at)
-    VALUES (${user.id}, ${input.metric}, ${direction}, ${exerciseId}, ${distance}, ${input.target}, ${day}, ${input.targetDay}, ${createdAt})
-    RETURNING id`
+  const added = yield* effect(goalAdd, {
+    userId: user.id,
+    metric: input.metric,
+    direction,
+    exerciseId,
+    distance,
+    target: input.target,
+    startDay: day,
+    targetDay: input.targetDay,
+    createdAt,
+  })
 
-  return yield* withProgress(yield* ownedGoal(rows[0]!.id))
+  return yield* withProgress(yield* ownedGoal(added.id))
 })
 
 /**
@@ -179,7 +187,6 @@ export const createGoal = Effect.fn("createGoal")(function* (day: string, input:
  * whole time, unless it is turned around: then it starts again from where the user is now.
  */
 export const updateGoal = Effect.fn("updateGoal")(function* (goalId: number, day: string, patch: GoalPatch) {
-  const sql = yield* SqlClient.SqlClient
   const row = yield* ownedGoal(goalId)
   const direction = fixedDirection(row.metric) ?? patch.direction ?? row.direction
   const turned = direction !== row.direction
@@ -199,16 +206,19 @@ export const updateGoal = Effect.fn("updateGoal")(function* (goalId: number, day
 
   if (turned || next.target !== row.target) yield* checkTarget(next, [goal.current, goal.start])
 
-  yield* sql`
-    UPDATE goals SET target = ${next.target}, target_day = ${next.targetDay}, direction = ${next.direction},
-      start_day = ${next.startDay}, created_at = ${next.createdAt}
-    WHERE id = ${row.id}`
+  yield* effect(goalUpdate, {
+    id: row.id,
+    target: next.target,
+    targetDay: next.targetDay,
+    direction: next.direction,
+    startDay: next.startDay,
+    createdAt: next.createdAt,
+  })
 
   return goal
 })
 
 export const deleteGoal = Effect.fn("deleteGoal")(function* (goalId: number) {
-  const sql = yield* SqlClient.SqlClient
   const row = yield* ownedGoal(goalId)
-  yield* sql`DELETE FROM goals WHERE id = ${row.id}`
+  yield* effect(goalDelete, { id: row.id })
 })

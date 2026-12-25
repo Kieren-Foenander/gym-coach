@@ -1,6 +1,5 @@
 import { Clock, Context, Effect, Option, Schema } from "effect"
-import { SqlClient } from "effect/sql"
-import type { Fragment } from "effect/sql/Statement"
+import { effect } from "reylo/effect"
 import { catalogByName, isCardio, muscleGroupFor, type KnownExercise } from "~/domain/catalog"
 import {
   estimateOneRepMax,
@@ -31,7 +30,85 @@ import {
 import type { SetType } from "~/domain/sets"
 import { movedInDay, supersetsFromLinks, tidySupersets, withLink, type SupersetGroup } from "~/domain/supersets"
 import { Invalid, NotFound } from "./errors"
-import { atomically } from "./atomically"
+import { atomically, type Bound } from "./atomically"
+import adjustmentAdd from "./sql/adjustments/add.sql"
+import adjustmentAddByRule from "./sql/adjustments/add_by_rule.sql"
+import adjustmentList from "./sql/adjustments/list.sql"
+import userUpdate from "./sql/auth/user_update.sql"
+import coachNoteAdd from "./sql/coach_notes/add.sql"
+import coachNoteDelete from "./sql/coach_notes/delete.sql"
+import coachNoteList from "./sql/coach_notes/list.sql"
+import exerciseById from "./sql/exercises/by_id.sql"
+import exerciseByName from "./sql/exercises/by_name.sql"
+import exerciseEnsure from "./sql/exercises/ensure.sql"
+import exerciseList from "./sql/exercises/list.sql"
+import healthWorkoutsLink from "./sql/health/workouts_link.sql"
+import measurementAdd from "./sql/measurements/add.sql"
+import measurementDelete from "./sql/measurements/delete.sql"
+import measurementList from "./sql/measurements/list.sql"
+import planActive from "./sql/plans/active.sql"
+import planAdd from "./sql/plans/add.sql"
+import planArchiveActive from "./sql/plans/archive_active.sql"
+import planDayAdd from "./sql/plans/day_add.sql"
+import planDayAddToNewest from "./sql/plans/day_add_to_newest.sql"
+import planDayDelete from "./sql/plans/day_delete.sql"
+import planDayExercisesDelete from "./sql/plans/day_exercises_delete.sql"
+import planDayMove from "./sql/plans/day_move.sql"
+import planDayOrder from "./sql/plans/day_order.sql"
+import planDayOwned from "./sql/plans/day_owned.sql"
+import planDays from "./sql/plans/days.sql"
+import planExerciseAdd from "./sql/plans/exercise_add.sql"
+import planExerciseAddToNewest from "./sql/plans/exercise_add_to_newest.sql"
+import planExerciseDelete from "./sql/plans/exercise_delete.sql"
+import planExerciseNextPosition from "./sql/plans/exercise_next_position.sql"
+import planExerciseOwned from "./sql/plans/exercise_owned.sql"
+import planExercisePlace from "./sql/plans/exercise_place.sql"
+import planExerciseProgress from "./sql/plans/exercise_progress.sql"
+import planExerciseSetMissStreak from "./sql/plans/exercise_set_miss_streak.sql"
+import planExerciseUpdate from "./sql/plans/exercise_update.sql"
+import planExercises from "./sql/plans/exercises.sql"
+import planExercisesOfDay from "./sql/plans/exercises_of_day.sql"
+import workoutActive from "./sql/workouts/active.sql"
+import workoutActivity from "./sql/workouts/activity.sql"
+import workoutAddPast from "./sql/workouts/add_past.sql"
+import workoutCalendar from "./sql/workouts/calendar.sql"
+import workoutDelete from "./sql/workouts/delete.sql"
+import workoutExtraAdd from "./sql/workouts/extra_add.sql"
+import workoutExtraDelete from "./sql/workouts/extra_delete.sql"
+import workoutExtras from "./sql/workouts/extras.sql"
+import workoutExtrasDelete from "./sql/workouts/extras_delete.sql"
+import workoutFinish from "./sql/workouts/finish.sql"
+import workoutHealth from "./sql/workouts/health.sql"
+import workoutHistory from "./sql/workouts/history.sql"
+import workoutLastPlanDay from "./sql/workouts/last_plan_day.sql"
+import workoutList from "./sql/workouts/list.sql"
+import workoutNoteDelete from "./sql/workouts/note_delete.sql"
+import workoutNoteSave from "./sql/workouts/note_save.sql"
+import workoutNotes from "./sql/workouts/notes.sql"
+import workoutNotesDelete from "./sql/workouts/notes_delete.sql"
+import workoutOwned from "./sql/workouts/owned.sql"
+import workoutPlanExerciseFor from "./sql/workouts/plan_exercise_for.sql"
+import workoutProgress from "./sql/workouts/progress.sql"
+import workoutRecords from "./sql/workouts/records.sql"
+import workoutSetAdd from "./sql/workouts/set_add.sql"
+import workoutSetAddPast from "./sql/workouts/set_add_past.sql"
+import workoutSetByClientKey from "./sql/workouts/set_by_client_key.sql"
+import workoutSetDelete from "./sql/workouts/set_delete.sql"
+import workoutSetOfExercise from "./sql/workouts/set_of_exercise.sql"
+import workoutSetOwned from "./sql/workouts/set_owned.sql"
+import workoutSetUpdate from "./sql/workouts/set_update.sql"
+import workoutSets from "./sql/workouts/sets.sql"
+import workoutSetsDelete from "./sql/workouts/sets_delete.sql"
+import workoutSetsPrevious from "./sql/workouts/sets_previous.sql"
+import workoutStart from "./sql/workouts/start.sql"
+import workoutSwapCurrent from "./sql/workouts/swap_current.sql"
+import workoutSwapDelete from "./sql/workouts/swap_delete.sql"
+import workoutSwapSave from "./sql/workouts/swap_save.sql"
+import workoutSwapTaken from "./sql/workouts/swap_taken.sql"
+import workoutSwappable from "./sql/workouts/swappable.sql"
+import workoutSwaps from "./sql/workouts/swaps.sql"
+import workoutSwapsDelete from "./sql/workouts/swaps_delete.sql"
+import workoutTotals from "./sql/workouts/totals.sql"
 
 // ---------------------------------------------------------------- models
 
@@ -192,35 +269,25 @@ export interface WorkoutDetail {
 
 // ---------------------------------------------------------------- helpers
 
-const sqlClient = SqlClient.SqlClient
 const now = Clock.currentTimeMillis
 const defaultIncrement = (unit: Unit) => (unit === "kg" ? 2.5 : 5)
 
-type PlanExerciseRow = Omit<PlanExercise, "autoProgress"> & { readonly autoProgress: number }
-
-const toPlanExercise = (row: PlanExerciseRow): PlanExercise => ({
+const toPlanExercise = (row: PlanExercise): PlanExercise => ({
   ...row,
   muscleGroup: muscleGroupFor(row.exerciseName, row.muscleGroup),
-  autoProgress: row.autoProgress === 1,
 })
 
-const PLAN_EXERCISE_COLUMNS = `pe.id, pe.plan_day_id, pe.exercise_id, e.name AS exercise_name, e.muscle_group,
-  pe.position, pe.sets, pe.rep_min, pe.rep_max, pe.target_weight, pe.increment, pe.rest_seconds, pe.notes,
-  pe.auto_progress, pe.miss_streak, pe.superset_group AS superset`
+/** A row with a workout_sets.set_type, which the database knows only as text. */
+const withSetType = <Row extends { readonly type: string }>(row: Row) => ({
+  ...row,
+  // SAFETY: every set is written with a type from SetInput's schema or the column's default, "working".
+  type: row.type as SetType,
+})
 
 const checkSupersetLinks = (exercises: ReadonlyArray<ExercisePrescription>) =>
   exercises[0]?.supersetWithPrevious
     ? Effect.fail(new Invalid({ reason: `${exercises[0].exercise} comes first on its day, so there is no exercise before it to superset with` }))
     : Effect.void
-
-/** Whether a workout_sets row counts in totals, charts and bests: anything but a warm-up (countsInTotals in src/domain/sets.ts). */
-const COUNTED = `s.set_type != 'warmup'`
-
-/**
- * Whether a workout_sets row says anything about what the user can lift, for charts, bests and goals. A weight
- * no rep went up with does not. Cardio and timed carries have no reps either, but a weight of 0, a time or a distance.
- */
-const PERFORMED = `(s.reps > 0 OR s.weight = 0 OR s.duration_seconds > 0 OR s.distance > 0)`
 
 const checkRepRange = (repMin: number, repMax: number) =>
   repMin > repMax
@@ -230,7 +297,6 @@ const checkRepRange = (repMin: number, repMax: number) =>
 // ---------------------------------------------------------------- profile
 
 export const updateProfile = Effect.fn("updateProfile")(function* (patch: ProfilePatch) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
   const next = {
@@ -248,9 +314,16 @@ export const updateProfile = Effect.fn("updateProfile")(function* (patch: Profil
   // following the default rather than a copy of it.
   const goals = patch.streakGoals ? JSON.stringify(next.streakGoals) : null
 
-  yield* sql`UPDATE users SET display_name = ${next.displayName}, unit = ${next.unit}, goal = ${next.goal},
-    training_context = ${next.trainingContext}, calorie_target = ${next.calorieTarget},
-    protein_target = ${next.proteinTarget}, streak_goals = COALESCE(${goals}, streak_goals) WHERE id = ${user.id}`
+  yield* effect(userUpdate, {
+    id: user.id,
+    displayName: next.displayName,
+    unit: next.unit,
+    goal: next.goal,
+    trainingContext: next.trainingContext,
+    calorieTarget: next.calorieTarget,
+    proteinTarget: next.proteinTarget,
+    streakGoals: goals,
+  })
 
   return { ...user, ...next } satisfies User
 })
@@ -262,42 +335,28 @@ export const updateProfile = Effect.fn("updateProfile")(function* (patch: Profil
  * with the library's spelling and muscle group, whatever was typed.
  */
 export const ensureExercise = Effect.fn("ensureExercise")(function* (name: string, muscleGroup = "") {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
   const entry = catalogByName(name)
   const group = entry?.primary[0] ?? muscleGroup
 
-  const rows = yield* sql<{ id: number }>`
-    INSERT INTO exercises (user_id, name, muscle_group) VALUES (${user.id}, ${entry?.name ?? name}, ${group})
-    ON CONFLICT (user_id, name) DO UPDATE SET
-      muscle_group = CASE WHEN excluded.muscle_group != '' THEN excluded.muscle_group ELSE muscle_group END
-    RETURNING id`
+  const { id } = yield* effect(exerciseEnsure, { userId: user.id, name: entry?.name ?? name, muscleGroup: group })
 
-  return rows[0]!.id
+  return id
 })
 
 /** Finds an exercise by name, creating it if it is new. An existing exercise keeps its own muscle group. */
 const exerciseIdFor = Effect.fn("exerciseIdFor")(function* (name: string, muscleGroupIfNew: string) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const known = yield* sql<{ id: number }>`
-    SELECT id FROM exercises WHERE user_id = ${user.id} AND name = ${name}`
+  const known = yield* effect(exerciseByName, { userId: user.id, name })
 
-  return known[0]?.id ?? (yield* ensureExercise(name, muscleGroupIfNew))
+  return known?.id ?? (yield* ensureExercise(name, muscleGroupIfNew))
 })
 
 export const listExercises = Effect.fn("listExercises")(function* () {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<KnownExercise>`
-    SELECT e.id, e.name, e.muscle_group, MAX(w.started_at) AS last_performed_at
-    FROM exercises e
-    LEFT JOIN workout_sets s ON s.exercise_id = e.id
-    LEFT JOIN workouts w ON w.id = s.workout_id
-    WHERE e.user_id = ${user.id}
-    GROUP BY e.id ORDER BY e.name`
+  const rows = yield* effect(exerciseList, { userId: user.id })
 
   return rows.map((row): KnownExercise => ({ ...row, muscleGroup: muscleGroupFor(row.name, row.muscleGroup) }))
 })
@@ -305,26 +364,14 @@ export const listExercises = Effect.fn("listExercises")(function* () {
 // ---------------------------------------------------------------- plans
 
 export const getActivePlan = Effect.fn("getActivePlan")(function* () {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const plans = yield* sql<Omit<Plan, "days">>`
-    SELECT id, name, description, source, created_at FROM plans
-    WHERE user_id = ${user.id} AND status = 'active' ORDER BY id DESC LIMIT 1`
-
-  const plan = plans[0]
+  const plan = yield* effect(planActive, { userId: user.id })
 
   if (!plan) return null
 
-  const days = yield* sql<Omit<PlanDay, "exercises">>`
-    SELECT id, position, name FROM plan_days WHERE plan_id = ${plan.id} ORDER BY position, id`
-
-  const exercises = yield* sql<PlanExerciseRow>`
-    SELECT ${sql.unsafe(PLAN_EXERCISE_COLUMNS)}
-    FROM plan_exercises pe
-    JOIN plan_days d ON d.id = pe.plan_day_id
-    JOIN exercises e ON e.id = pe.exercise_id
-    WHERE d.plan_id = ${plan.id} ORDER BY pe.position, pe.id`
+  const days = yield* effect(planDays, { planId: plan.id })
+  const exercises = yield* effect(planExercises, { planId: plan.id })
 
   return {
     ...plan,
@@ -335,26 +382,29 @@ export const getActivePlan = Effect.fn("getActivePlan")(function* () {
   } satisfies Plan
 })
 
-/** The statement that adds an exercise to a plan day, for the caller to run on its own or with others. Makes the exercise if it is new. */
-const planExerciseInsert = Effect.fn("planExerciseInsert")(function* (
-  planDayId: Fragment,
+/** An exercise as a plan day keeps it, for a query that adds it to the day. Makes the exercise if it is new. */
+const newPlanExercise = Effect.fn("newPlanExercise")(function* (
   position: number,
   input: ExercisePrescription,
   superset: SupersetGroup = null,
 ) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
   yield* checkRepRange(input.repMin, input.repMax)
   const exerciseId = yield* ensureExercise(input.exercise, input.muscleGroup ?? "")
 
-  return sql<{ id: number }>`
-    INSERT INTO plan_exercises
-      (plan_day_id, exercise_id, position, sets, rep_min, rep_max, target_weight, increment, rest_seconds, notes, auto_progress,
-        superset_group)
-    VALUES (${planDayId}, ${exerciseId}, ${position}, ${input.sets}, ${input.repMin}, ${input.repMax},
-      ${input.targetWeight ?? null}, ${input.increment ?? defaultIncrement(user.unit)}, ${input.restSeconds ?? 120},
-      ${input.notes ?? ""}, ${input.autoProgress === false || isCardio(input.exercise) ? 0 : 1}, ${superset})
-    RETURNING id`
+  return {
+    exerciseId,
+    position,
+    sets: input.sets,
+    repMin: input.repMin,
+    repMax: input.repMax,
+    targetWeight: input.targetWeight ?? null,
+    increment: input.increment ?? defaultIncrement(user.unit),
+    restSeconds: input.restSeconds ?? 120,
+    notes: input.notes ?? "",
+    autoProgress: input.autoProgress === false || isCardio(input.exercise) ? 0 : 1,
+    superset,
+  }
 })
 
 /**
@@ -362,7 +412,6 @@ const planExerciseInsert = Effect.fn("planExerciseInsert")(function* (
  * It is all one write, so a failure leaves the previous plan active and no part of the new one.
  */
 export const createPlan = Effect.fn("createPlan")(function* (input: PlanInput, source: "user" | "ai") {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
   for (const day of input.days) {
@@ -371,24 +420,21 @@ export const createPlan = Effect.fn("createPlan")(function* (input: PlanInput, s
     yield* checkSupersetLinks(day.exercises)
   }
 
-  // Statements written together cannot pass ids on, so each finds its parent: a new row has the highest id.
-  const planId = sql`(SELECT MAX(id) FROM plans WHERE user_id = ${user.id})`
-
-  const writes = [
-    sql<{ id: number }>`UPDATE plans SET status = 'archived' WHERE user_id = ${user.id} AND status = 'active'`,
-    sql<{ id: number }>`
-      INSERT INTO plans (user_id, name, description, source, created_at)
-      VALUES (${user.id}, ${input.name}, ${input.description ?? ""}, ${source}, ${yield* now})`,
+  // Queries written together cannot pass ids on, so each finds its parent: a new row has the highest id.
+  const writes: Array<Bound> = [
+    planArchiveActive.bindParams({ userId: user.id }),
+    planAdd.bindParams({ userId: user.id, name: input.name, description: input.description ?? "", source, createdAt: yield* now }),
   ]
 
-  for (const [dayIndex, day] of input.days.entries()) {
-    writes.push(sql`INSERT INTO plan_days (plan_id, position, name) VALUES (${planId}, ${dayIndex}, ${day.name})`)
+  for (const [dayPosition, day] of input.days.entries()) {
+    writes.push(planDayAddToNewest.bindParams({ userId: user.id, position: dayPosition, name: day.name }))
 
-    const planDayId = sql`(SELECT id FROM plan_days WHERE plan_id = ${planId} AND position = ${dayIndex})`
     const supersets = supersetsFromLinks(day.exercises.map((exercise) => exercise.supersetWithPrevious === true))
 
     for (const [index, exercise] of day.exercises.entries()) {
-      writes.push(yield* planExerciseInsert(planDayId, index, exercise, supersets[index]))
+      const added = yield* newPlanExercise(index, exercise, supersets[index])
+
+      writes.push(planExerciseAddToNewest.bindParams({ userId: user.id, dayPosition, ...added }))
     }
   }
 
@@ -398,40 +444,21 @@ export const createPlan = Effect.fn("createPlan")(function* (input: PlanInput, s
 })
 
 const ownedPlanDay = Effect.fn("ownedPlanDay")(function* (planDayId: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<{ id: number; name: string; planId: number }>`
-    SELECT d.id, d.name, d.plan_id FROM plan_days d JOIN plans p ON p.id = d.plan_id
-    WHERE d.id = ${planDayId} AND p.user_id = ${user.id}`
-
-  return rows[0] ?? (yield* new NotFound({ what: `Plan day ${planDayId}` }))
+  return (yield* effect(planDayOwned, { id: planDayId, userId: user.id })) ?? (yield* new NotFound({ what: `Plan day ${planDayId}` }))
 })
 
 const ownedPlanExercise = Effect.fn("ownedPlanExercise")(function* (planExerciseId: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<PlanExerciseRow>`
-    SELECT ${sql.unsafe(PLAN_EXERCISE_COLUMNS)}
-    FROM plan_exercises pe
-    JOIN plan_days d ON d.id = pe.plan_day_id
-    JOIN plans p ON p.id = d.plan_id
-    JOIN exercises e ON e.id = pe.exercise_id
-    WHERE pe.id = ${planExerciseId} AND p.user_id = ${user.id}`
-
-  const row = rows[0]
+  const row = yield* effect(planExerciseOwned, { id: planExerciseId, userId: user.id })
 
   return row ? toPlanExercise(row) : yield* new NotFound({ what: `Plan exercise ${planExerciseId}` })
 })
 
 /** A day's exercises in order, with the superset each is in. */
-const dayOrder = Effect.fn("dayOrder")(function* (planDayId: number) {
-  const sql = yield* sqlClient
-
-  return yield* sql<{ id: number; superset: SupersetGroup }>`
-    SELECT id, superset_group AS superset FROM plan_exercises WHERE plan_day_id = ${planDayId} ORDER BY position, id`
-})
+const dayOrder = (planDayId: number) => effect(planDayOrder, { planDayId })
 
 /**
  * Saves a day's order and supersets, and takes an exercise off the day if one is given, as one write.
@@ -442,14 +469,10 @@ const saveDayOrder = Effect.fn("saveDayOrder")(function* (
   supersets: ReadonlyArray<SupersetGroup>,
   removedId?: number,
 ) {
-  const sql = yield* sqlClient
 
-  const updates = ids.map(
-    (id, position) =>
-      sql`UPDATE plan_exercises SET position = ${position}, superset_group = ${supersets[position] ?? null} WHERE id = ${id}`,
-  )
+  const updates = ids.map((id, position) => planExercisePlace.bindParams({ id, position, superset: supersets[position] ?? null }))
 
-  yield* atomically(removedId === undefined ? updates : [sql`DELETE FROM plan_exercises WHERE id = ${removedId}`, ...updates])
+  yield* atomically(removedId === undefined ? updates : [planExerciseDelete.bindParams({ id: removedId }), ...updates])
 })
 
 /** Puts an exercise in a superset with the one before it on its day, or parts them. */
@@ -461,7 +484,6 @@ const linkToPrevious = Effect.fn("linkToPrevious")(function* (planDayId: number,
 })
 
 export const addPlanDay = Effect.fn("addPlanDay")(function* (name: string) {
-  const sql = yield* sqlClient
   const plan = yield* getActivePlan()
 
   if (!plan) {
@@ -472,10 +494,9 @@ export const addPlanDay = Effect.fn("addPlanDay")(function* (name: string) {
 
   const position = Math.max(-1, ...plan.days.map((day) => day.position)) + 1
 
-  const rows = yield* sql<{ id: number }>`
-    INSERT INTO plan_days (plan_id, position, name) VALUES (${plan.id}, ${position}, ${name}) RETURNING id`
+  const day = yield* effect(planDayAdd, { planId: plan.id, position, name })
 
-  return rows[0]!.id
+  return day.id
 })
 
 /** Where an item lands after moving one place up or down a list. Null when it is already at that end. */
@@ -489,17 +510,15 @@ const moved = (ids: ReadonlyArray<number>, id: number, direction: Direction): Re
 }
 
 export const movePlanDay = Effect.fn("movePlanDay")(function* (planDayId: number, direction: Direction) {
-  const sql = yield* sqlClient
   const day = yield* ownedPlanDay(planDayId)
 
-  const siblings = yield* sql<{ id: number }>`
-    SELECT id FROM plan_days WHERE plan_id = ${day.planId} ORDER BY position, id`
+  const siblings = yield* effect(planDays, { planId: day.planId })
 
   const order = moved(siblings.map((row) => row.id), day.id, direction)
 
   if (!order) return
 
-  yield* Effect.forEach(order, (id, position) => sql`UPDATE plan_days SET position = ${position} WHERE id = ${id}`)
+  yield* Effect.forEach(order, (id, position) => effect(planDayMove, { id, position }))
 })
 
 export const movePlanExercise = Effect.fn("movePlanExercise")(function* (
@@ -518,28 +537,23 @@ export const movePlanExercise = Effect.fn("movePlanExercise")(function* (
 })
 
 export const removePlanDay = Effect.fn("removePlanDay")(function* (planDayId: number) {
-  const sql = yield* sqlClient
   const day = yield* ownedPlanDay(planDayId)
-  yield* sql`DELETE FROM plan_exercises WHERE plan_day_id = ${day.id}`
-  yield* sql`DELETE FROM plan_days WHERE id = ${day.id}`
+  yield* effect(planDayExercisesDelete, { planDayId: day.id })
+  yield* effect(planDayDelete, { id: day.id })
 })
 
 export const addPlanExercise = Effect.fn("addPlanExercise")(function* (
   planDayId: number,
   input: ExercisePrescription,
 ) {
-  const sql = yield* sqlClient
   const day = yield* ownedPlanDay(planDayId)
 
   const existing = yield* dayOrder(day.id)
 
   if (existing.length === 0) yield* checkSupersetLinks([input])
 
-  const rows = yield* sql<{ next: number }>`
-    SELECT COALESCE(MAX(position), -1) + 1 AS next FROM plan_exercises WHERE plan_day_id = ${day.id}`
-
-  const added = yield* yield* planExerciseInsert(sql`${day.id}`, rows[0]!.next, input)
-  const id = added[0]!.id
+  const { next } = yield* effect(planExerciseNextPosition, { planDayId: day.id })
+  const { id } = yield* effect(planExerciseAdd, { planDayId: day.id, ...(yield* newPlanExercise(next, input)) })
 
   if (input.supersetWithPrevious) yield* linkToPrevious(day.id, id, true)
 
@@ -564,12 +578,8 @@ const recordAdjustment = Effect.fn("recordAdjustment")(function* (entry: {
   readonly newWeight: number | null
   readonly reason: string
 }) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
-  yield* sql`
-    INSERT INTO adjustments (user_id, exercise_id, workout_id, source, old_weight, new_weight, reason, created_at)
-    VALUES (${user.id}, ${entry.exerciseId}, ${entry.workoutId}, ${entry.source}, ${entry.oldWeight},
-      ${entry.newWeight}, ${entry.reason}, ${yield* now})`
+  yield* effect(adjustmentAdd, { ...entry, userId: user.id, createdAt: yield* now })
 })
 
 /** Changes a prescription. A changed target weight is recorded as an adjustment so the user can see why. */
@@ -579,7 +589,6 @@ export const updatePlanExercise = Effect.fn("updatePlanExercise")(function* (
   source: AdjustmentSource,
   reason?: string,
 ) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
   const existing = yield* ownedPlanExercise(planExerciseId)
 
@@ -601,12 +610,12 @@ export const updatePlanExercise = Effect.fn("updatePlanExercise")(function* (
   }
 
   const weightChanged = next.targetWeight !== existing.targetWeight
-  yield* sql`
-    UPDATE plan_exercises SET sets = ${next.sets}, rep_min = ${next.repMin}, rep_max = ${next.repMax},
-      target_weight = ${next.targetWeight}, increment = ${next.increment}, rest_seconds = ${next.restSeconds},
-      notes = ${next.notes}, auto_progress = ${next.autoProgress ? 1 : 0},
-      miss_streak = ${weightChanged ? 0 : existing.missStreak}
-    WHERE id = ${existing.id}`
+  yield* effect(planExerciseUpdate, {
+    ...next,
+    id: existing.id,
+    autoProgress: next.autoProgress ? 1 : 0,
+    missStreak: weightChanged ? 0 : existing.missStreak,
+  })
 
   if (patch.supersetWithPrevious !== undefined) yield* linkToPrevious(existing.planDayId, existing.id, patch.supersetWithPrevious)
 
@@ -635,134 +644,80 @@ export const updatePlanExercise = Effect.fn("updatePlanExercise")(function* (
 
 // ---------------------------------------------------------------- workouts
 
-const WORKOUT_COLUMNS = `id, plan_day_id, name, started_at, finished_at, notes`
-
 const ownedWorkout = Effect.fn("ownedWorkout")(function* (workoutId: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<Workout>`
-    SELECT ${sql.unsafe(WORKOUT_COLUMNS)} FROM workouts WHERE id = ${workoutId} AND user_id = ${user.id}`
-
-  return rows[0] ?? (yield* new NotFound({ what: `Workout ${workoutId}` }))
+  return (yield* effect(workoutOwned, { id: workoutId, userId: user.id })) ?? (yield* new NotFound({ what: `Workout ${workoutId}` }))
 })
 
 export const getActiveWorkout = Effect.fn("getActiveWorkout")(function* () {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<Workout>`
-    SELECT ${sql.unsafe(WORKOUT_COLUMNS)} FROM workouts
-    WHERE user_id = ${user.id} AND finished_at IS NULL ORDER BY started_at DESC LIMIT 1`
-
-  return rows[0] ?? null
+  return yield* effect(workoutActive, { userId: user.id })
 })
 
 /** Starts a workout for a plan day. Only one workout is in progress at a time, so an open one is returned as is. */
 export const startWorkout = Effect.fn("startWorkout")(function* (planDayId: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
   const active = yield* getActiveWorkout()
 
   if (active) return active.id
   const day = yield* ownedPlanDay(planDayId)
 
-  const rows = yield* sql<{ id: number }>`
-    INSERT INTO workouts (user_id, plan_day_id, name, started_at)
-    VALUES (${user.id}, ${day.id}, ${day.name}, ${yield* now}) RETURNING id`
+  const started = yield* effect(workoutStart, { userId: user.id, planDayId: day.id, name: day.name, startedAt: yield* now })
 
-  return rows[0]!.id
+  return started.id
 })
 
 /** Starts a workout that follows no plan day. Exercises are added to it as the session goes. */
 export const startOpenWorkout = Effect.fn("startOpenWorkout")(function* () {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
   const active = yield* getActiveWorkout()
 
   if (active) return active.id
 
-  const rows = yield* sql<{ id: number }>`
-    INSERT INTO workouts (user_id, plan_day_id, name, started_at)
-    VALUES (${user.id}, NULL, 'Open workout', ${yield* now}) RETURNING id`
+  const started = yield* effect(workoutStart, { userId: user.id, planDayId: null, name: "Open workout", startedAt: yield* now })
 
-  return rows[0]!.id
+  return started.id
 })
 
-const workoutSets = Effect.fn("workoutSets")(function* (workoutId: number) {
-  const sql = yield* sqlClient
-
-  return yield* sql<WorkoutSet & { exerciseName: string }>`
-    SELECT s.id, s.exercise_id, e.name AS exercise_name, s.plan_exercise_id, s.set_number, s.weight, s.reps, s.rpe,
-      s.duration_seconds, s.distance, s.note, s.set_type AS type
-    FROM workout_sets s JOIN exercises e ON e.id = s.exercise_id
-    WHERE s.workout_id = ${workoutId} ORDER BY s.set_number, s.id`
-})
+const setsOf = (workoutId: number) => Effect.map(effect(workoutSets, { workoutId }), (sets) => sets.map(withSetType))
 
 const previousSets = Effect.fn("previousSets")(function* (exerciseId: number, before: Workout) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  return yield* sql<PreviousSet>`
-    SELECT s.weight, s.reps, s.duration_seconds, s.distance, s.set_type AS type FROM workout_sets s
-    WHERE s.exercise_id = ${exerciseId} AND ${sql.unsafe(COUNTED)} AND s.workout_id = (
-      SELECT w.id FROM workouts w JOIN workout_sets s2 ON s2.workout_id = w.id
-      WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND w.started_at < ${before.startedAt}
-        AND s2.exercise_id = ${exerciseId} AND s2.set_type != 'warmup'
-      ORDER BY w.started_at DESC LIMIT 1)
-    ORDER BY s.set_number, s.id`
+  const sets = yield* effect(workoutSetsPrevious, { userId: user.id, exerciseId, before: before.startedAt })
+
+  return sets.map(withSetType)
 })
 
 const adjustmentsWhere = Effect.fn("adjustmentsWhere")(function* (filter: { workoutId?: number; limit: number }) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  return yield* sql<Adjustment>`
-    SELECT a.id, a.exercise_id, e.name AS exercise_name, a.workout_id, a.source, a.old_weight, a.new_weight,
-      a.reason, a.created_at
-    FROM adjustments a JOIN exercises e ON e.id = a.exercise_id
-    WHERE a.user_id = ${user.id} AND (${filter.workoutId ?? null} IS NULL OR a.workout_id = ${filter.workoutId ?? null})
-    ORDER BY a.created_at DESC, a.id DESC LIMIT ${filter.limit}`
+  return yield* effect(adjustmentList, { userId: user.id, workoutId: filter.workoutId, limit: filter.limit })
 })
 
 export const listAdjustments = (limit: number) => adjustmentsWhere({ limit })
 
 /** The exercises in a finished workout whose best set beat the best from all earlier workouts. */
 const recordExerciseIds = Effect.fn("recordExerciseIds")(function* (workout: Workout) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  // Epley estimate, the same formula as estimateOneRepMax.
-  const rows = yield* sql<{ exerciseId: number; here: number | null; before: number | null }>`
-    SELECT s.exercise_id,
-      MAX(CASE WHEN w.id = ${workout.id}
-        THEN s.weight * (1 + CASE WHEN s.reps > 1 THEN s.reps / 30.0 ELSE 0 END) END) AS here,
-      MAX(CASE WHEN w.started_at < ${workout.startedAt}
-        THEN s.weight * (1 + CASE WHEN s.reps > 1 THEN s.reps / 30.0 ELSE 0 END) END) AS before
-    FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
-    WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND ${sql.unsafe(COUNTED)} AND ${sql.unsafe(PERFORMED)}
-      AND s.exercise_id IN (SELECT exercise_id FROM workout_sets WHERE workout_id = ${workout.id})
-    GROUP BY s.exercise_id`
+  const rows = yield* effect(workoutRecords, { userId: user.id, workoutId: workout.id, startedAt: workout.startedAt })
 
   return rows.flatMap((row) => (row.here !== null && row.before !== null && row.here > row.before ? [row.exerciseId] : []))
 })
 
 export const getWorkoutDetail = Effect.fn("getWorkoutDetail")(function* (workoutId: number) {
-  const sql = yield* sqlClient
   const workout = yield* ownedWorkout(workoutId)
-  const sets = yield* workoutSets(workout.id)
+  const sets = yield* setsOf(workout.id)
 
   const targets =
     workout.planDayId === null
       ? []
-      : (yield* sql<PlanExerciseRow>`
-          SELECT ${sql.unsafe(PLAN_EXERCISE_COLUMNS)}
-          FROM plan_exercises pe JOIN exercises e ON e.id = pe.exercise_id
-          WHERE pe.plan_day_id = ${workout.planDayId} ORDER BY pe.position, pe.id`).map(toPlanExercise)
+      : (yield* effect(planExercisesOfDay, { planDayId: workout.planDayId })).map(toPlanExercise)
 
-  const swaps = yield* sql<{ planExerciseId: number; exerciseId: number; exerciseName: string }>`
-    SELECT ws.plan_exercise_id, ws.exercise_id, e.name AS exercise_name
-    FROM workout_swaps ws JOIN exercises e ON e.id = ws.exercise_id WHERE ws.workout_id = ${workout.id}`
+  const swaps = yield* effect(workoutSwaps, { workoutId: workout.id })
 
   // A finished workout shows what was done; one in progress shows the whole prescription.
   const entries = new Map<number, { exerciseName: string; target: PlanExercise | null; swappedFrom: string | null }>()
@@ -783,10 +738,7 @@ export const getWorkoutDetail = Effect.fn("getWorkoutDetail")(function* (workout
   }
 
   if (workout.finishedAt === null) {
-    const extras = yield* sql<{ exerciseId: number; exerciseName: string }>`
-      SELECT x.exercise_id, e.name AS exercise_name
-      FROM workout_extras x JOIN exercises e ON e.id = x.exercise_id
-      WHERE x.workout_id = ${workout.id} ORDER BY x.position`
+    const extras = yield* effect(workoutExtras, { workoutId: workout.id })
 
     for (const extra of extras) {
       if (!entries.has(extra.exerciseId)) {
@@ -805,8 +757,7 @@ export const getWorkoutDetail = Effect.fn("getWorkoutDetail")(function* (workout
     }
   }
 
-  const notes = yield* sql<{ exerciseId: number; body: string }>`
-    SELECT exercise_id, body FROM workout_exercise_notes WHERE workout_id = ${workout.id}`
+  const notes = yield* effect(workoutNotes, { workoutId: workout.id })
 
   const exercises = yield* Effect.forEach(
     entries,
@@ -844,13 +795,9 @@ export const getWorkoutDetail = Effect.fn("getWorkoutDetail")(function* (workout
   const adjustments = yield* adjustmentsWhere({ workoutId: workout.id, limit: 50 })
   const records = workout.finishedAt === null ? [] : yield* recordExerciseIds(workout)
 
-  // When Health recorded the session more than once (a watch, and an app copying it), the longest recording speaks for it.
-  const health = yield* sql<WorkoutHealth>`
-    SELECT energy_kcal, avg_heart_rate FROM health_workouts
-    WHERE workout_id = ${workout.id} AND (energy_kcal IS NOT NULL OR avg_heart_rate IS NOT NULL)
-    ORDER BY ended_at - started_at DESC LIMIT 1`
+  const health = yield* effect(workoutHealth, { workoutId: workout.id })
 
-  return { workout, exercises, adjustments, records, health: health[0] ?? null } satisfies WorkoutDetail
+  return { workout, exercises, adjustments, records, health } satisfies WorkoutDetail
 })
 
 /**
@@ -861,24 +808,19 @@ export const logSet = Effect.fn("logSet")(function* (
   workoutId: number,
   input: SetInput & { readonly exerciseId: number; readonly clientKey?: string | undefined },
 ) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
   const workout = yield* ownedWorkout(workoutId)
   const clientKey = input.clientKey ?? null
 
   if (clientKey !== null) {
-    const already = yield* sql<{ id: number }>`
-      SELECT id FROM workout_sets WHERE workout_id = ${workout.id} AND client_key = ${clientKey}`
+    const already = yield* effect(workoutSetByClientKey, { workoutId: workout.id, clientKey })
 
-    if (already[0]) return already[0].id
+    if (already) return already.id
   }
 
   if (workout.finishedAt !== null) return yield* new Invalid({ reason: "This workout is already finished" })
 
-  const exercises = yield* sql<{ id: number; name: string }>`
-    SELECT id, name FROM exercises WHERE id = ${input.exerciseId} AND user_id = ${user.id}`
-
-  const exercise = exercises[0]
+  const exercise = yield* effect(exerciseById, { id: input.exerciseId, userId: user.id })
 
   if (!exercise) return yield* new NotFound({ what: `Exercise ${input.exerciseId}` })
 
@@ -886,26 +828,27 @@ export const logSet = Effect.fn("logSet")(function* (
     return yield* new Invalid({ reason: `Enter how long you did ${exercise.name} for` })
   }
 
-  const planExercises =
+  const planExercise =
     workout.planDayId === null
-      ? []
-      : yield* sql<{ id: number }>`
-          SELECT id FROM plan_exercises
-          WHERE plan_day_id = ${workout.planDayId} AND exercise_id = ${input.exerciseId} LIMIT 1`
+      ? null
+      : yield* effect(workoutPlanExerciseFor, { planDayId: workout.planDayId, exerciseId: input.exerciseId })
 
-  const rows = yield* sql<{ id: number }>`
-    INSERT INTO workout_sets
-      (workout_id, exercise_id, plan_exercise_id, set_number, weight, reps, rpe, duration_seconds, distance,
-        note, set_type, client_key, created_at)
-    VALUES (${workout.id}, ${input.exerciseId}, ${planExercises[0]?.id ?? null},
-      (SELECT COALESCE(MAX(set_number), 0) + 1 FROM workout_sets
-        WHERE workout_id = ${workout.id} AND exercise_id = ${input.exerciseId}),
-      ${input.weight}, ${input.reps}, ${input.rpe ?? null}, ${input.durationSeconds ?? null},
-      ${input.distance || null}, ${input.note?.trim() ?? ""}, ${input.type ?? "working"}, ${clientKey},
-      ${yield* now})
-    RETURNING id`
+  const added = yield* effect(workoutSetAdd, {
+    workoutId: workout.id,
+    exerciseId: input.exerciseId,
+    planExerciseId: planExercise?.id ?? null,
+    weight: input.weight,
+    reps: input.reps,
+    rpe: input.rpe ?? null,
+    durationSeconds: input.durationSeconds ?? null,
+    distance: input.distance || null,
+    note: input.note?.trim() ?? "",
+    type: input.type ?? "working",
+    clientKey,
+    createdAt: yield* now,
+  })
 
-  return rows[0]!.id
+  return added.id
 })
 
 /**
@@ -917,39 +860,31 @@ export const swapExercise = Effect.fn("swapExercise")(function* (
   planExerciseId: number,
   exerciseName: string,
 ) {
-  const sql = yield* sqlClient
   const workout = yield* ownedWorkout(workoutId)
 
   if (workout.finishedAt !== null) return yield* new Invalid({ reason: "This workout is already finished" })
 
-  const planned = yield* sql<{ id: number; exerciseId: number; muscleGroup: string }>`
-    SELECT pe.id, pe.exercise_id, e.muscle_group
-    FROM plan_exercises pe JOIN exercises e ON e.id = pe.exercise_id
-    WHERE pe.plan_day_id = ${workout.planDayId}`
+  const planned = yield* effect(workoutSwappable, { planDayId: workout.planDayId })
 
   const original = planned.find((item) => item.id === planExerciseId)
 
   if (!original) return yield* new NotFound({ what: "That exercise in this workout" })
 
-  const current = yield* sql<{ exerciseId: number }>`
-    SELECT exercise_id FROM workout_swaps WHERE workout_id = ${workout.id} AND plan_exercise_id = ${original.id}`
+  const current = yield* effect(workoutSwapCurrent, { workoutId: workout.id, planExerciseId: original.id })
+  const outgoingId = current?.exerciseId ?? original.exerciseId
+  const logged = yield* effect(workoutSetOfExercise, { workoutId: workout.id, exerciseId: outgoingId })
 
-  const logged = yield* sql<{ id: number }>`
-    SELECT id FROM workout_sets
-    WHERE workout_id = ${workout.id} AND exercise_id = ${current[0]?.exerciseId ?? original.exerciseId} LIMIT 1`
+  if (logged) return yield* new Invalid({ reason: "Remove the sets you logged for it before swapping" })
 
-  if (logged[0]) return yield* new Invalid({ reason: "Remove the sets you logged for it before swapping" })
-
-  const outgoingId = current[0]?.exerciseId ?? original.exerciseId
   const replacementId = yield* exerciseIdFor(exerciseName, original.muscleGroup)
 
   // A note on the exercise going out would stay hidden and come back if it returned, so it goes with it.
   if (replacementId !== outgoingId) {
-    yield* sql`DELETE FROM workout_exercise_notes WHERE workout_id = ${workout.id} AND exercise_id = ${outgoingId}`
+    yield* effect(workoutNoteDelete, { workoutId: workout.id, exerciseId: outgoingId })
   }
 
   if (replacementId === original.exerciseId) {
-    yield* sql`DELETE FROM workout_swaps WHERE workout_id = ${workout.id} AND plan_exercise_id = ${original.id}`
+    yield* effect(workoutSwapDelete, { workoutId: workout.id, planExerciseId: original.id })
 
     return
   }
@@ -958,21 +893,15 @@ export const swapExercise = Effect.fn("swapExercise")(function* (
     return yield* new Invalid({ reason: `${exerciseName} is already in this workout` })
   }
 
-  const taken = yield* sql<{ planExerciseId: number }>`
-    SELECT plan_exercise_id FROM workout_swaps
-    WHERE workout_id = ${workout.id} AND exercise_id = ${replacementId} AND plan_exercise_id != ${original.id}`
+  const taken = yield* effect(workoutSwapTaken, { workoutId: workout.id, exerciseId: replacementId, planExerciseId: original.id })
 
-  if (taken[0]) return yield* new Invalid({ reason: `${exerciseName} is already in this workout` })
+  if (taken) return yield* new Invalid({ reason: `${exerciseName} is already in this workout` })
 
-  yield* sql`
-    INSERT INTO workout_swaps (workout_id, plan_exercise_id, exercise_id)
-    VALUES (${workout.id}, ${original.id}, ${replacementId})
-    ON CONFLICT (workout_id, plan_exercise_id) DO UPDATE SET exercise_id = excluded.exercise_id`
+  yield* effect(workoutSwapSave, { workoutId: workout.id, planExerciseId: original.id, exerciseId: replacementId })
 })
 
 /** Adds an exercise to a workout in progress, on top of whatever the plan prescribes. */
 export const addWorkoutExercise = Effect.fn("addWorkoutExercise")(function* (workoutId: number, exerciseName: string) {
-  const sql = yield* sqlClient
   const detail = yield* getWorkoutDetail(workoutId)
 
   if (detail.workout.finishedAt !== null) return yield* new Invalid({ reason: "This workout is already finished" })
@@ -983,11 +912,7 @@ export const addWorkoutExercise = Effect.fn("addWorkoutExercise")(function* (wor
     return yield* new Invalid({ reason: `${exerciseName} is already in this workout` })
   }
 
-  yield* sql`
-    INSERT INTO workout_extras (workout_id, exercise_id, position)
-    VALUES (${workoutId}, ${exerciseId},
-      (SELECT COALESCE(MAX(position), -1) + 1 FROM workout_extras WHERE workout_id = ${workoutId}))
-    ON CONFLICT (workout_id, exercise_id) DO NOTHING`
+  yield* effect(workoutExtraAdd, { workoutId, exerciseId })
 })
 
 /** Takes an added exercise back out of a workout. Only allowed while it has no sets. */
@@ -995,27 +920,20 @@ export const removeWorkoutExercise = Effect.fn("removeWorkoutExercise")(function
   workoutId: number,
   exerciseId: number,
 ) {
-  const sql = yield* sqlClient
   const workout = yield* ownedWorkout(workoutId)
 
-  const logged = yield* sql<{ id: number }>`
-    SELECT id FROM workout_sets WHERE workout_id = ${workout.id} AND exercise_id = ${exerciseId} LIMIT 1`
+  const logged = yield* effect(workoutSetOfExercise, { workoutId: workout.id, exerciseId })
 
-  if (logged[0]) return yield* new Invalid({ reason: "Remove its sets first" })
+  if (logged) return yield* new Invalid({ reason: "Remove its sets first" })
 
-  yield* sql`DELETE FROM workout_extras WHERE workout_id = ${workout.id} AND exercise_id = ${exerciseId}`
-  yield* sql`DELETE FROM workout_exercise_notes WHERE workout_id = ${workout.id} AND exercise_id = ${exerciseId}`
+  yield* effect(workoutExtraDelete, { workoutId: workout.id, exerciseId })
+  yield* effect(workoutNoteDelete, { workoutId: workout.id, exerciseId })
 })
 
 const ownedSet = Effect.fn("ownedSet")(function* (setId: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<{ id: number; finishedAt: number | null }>`
-    SELECT s.id, w.finished_at FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
-    WHERE s.id = ${setId} AND w.user_id = ${user.id}`
-
-  const row = rows[0] ?? (yield* new NotFound({ what: `Set ${setId}` }))
+  const row = (yield* effect(workoutSetOwned, { id: setId, userId: user.id })) ?? (yield* new NotFound({ what: `Set ${setId}` }))
 
   if (row.finishedAt !== null) return yield* new Invalid({ reason: "This workout is already finished" })
 
@@ -1023,17 +941,21 @@ const ownedSet = Effect.fn("ownedSet")(function* (setId: number) {
 })
 
 export const updateSet = Effect.fn("updateSet")(function* (setId: number, input: SetInput) {
-  const sql = yield* sqlClient
   const set = yield* ownedSet(setId)
-  yield* sql`UPDATE workout_sets SET weight = ${input.weight}, reps = ${input.reps}, rpe = ${input.rpe ?? null},
-    duration_seconds = ${input.durationSeconds ?? null}, distance = ${input.distance || null},
-    note = ${input.note?.trim() ?? ""}, set_type = COALESCE(${input.type ?? null}, set_type)
-    WHERE id = ${set.id}`
+  yield* effect(workoutSetUpdate, {
+    id: set.id,
+    weight: input.weight,
+    reps: input.reps,
+    rpe: input.rpe ?? null,
+    durationSeconds: input.durationSeconds ?? null,
+    distance: input.distance || null,
+    note: input.note?.trim() ?? "",
+    type: input.type ?? null,
+  })
 })
 
 /** Writes the note on one exercise in a workout, finished or not. An empty note removes it. */
 export const setExerciseNote = Effect.fn("setExerciseNote")(function* (workoutId: number, exerciseId: number, note: string) {
-  const sql = yield* sqlClient
   const detail = yield* getWorkoutDetail(workoutId)
   const workout = detail.workout
   const body = note.trim()
@@ -1044,31 +966,27 @@ export const setExerciseNote = Effect.fn("setExerciseNote")(function* (workoutId
   }
 
   if (body === "") {
-    yield* sql`DELETE FROM workout_exercise_notes WHERE workout_id = ${workout.id} AND exercise_id = ${exerciseId}`
+    yield* effect(workoutNoteDelete, { workoutId: workout.id, exerciseId })
 
     return
   }
 
-  yield* sql`
-    INSERT INTO workout_exercise_notes (workout_id, exercise_id, body) VALUES (${workout.id}, ${exerciseId}, ${body})
-    ON CONFLICT (workout_id, exercise_id) DO UPDATE SET body = excluded.body`
+  yield* effect(workoutNoteSave, { workoutId: workout.id, exerciseId, body })
 })
 
 export const deleteSet = Effect.fn("deleteSet")(function* (setId: number) {
-  const sql = yield* sqlClient
   const set = yield* ownedSet(setId)
-  yield* sql`DELETE FROM workout_sets WHERE id = ${set.id}`
+  yield* effect(workoutSetDelete, { id: set.id })
 })
 
 export const discardWorkout = Effect.fn("discardWorkout")(function* (workoutId: number) {
-  const sql = yield* sqlClient
   const workout = yield* ownedWorkout(workoutId)
   yield* atomically([
-    sql`DELETE FROM workout_sets WHERE workout_id = ${workout.id}`,
-    sql`DELETE FROM workout_swaps WHERE workout_id = ${workout.id}`,
-    sql`DELETE FROM workout_extras WHERE workout_id = ${workout.id}`,
-    sql`DELETE FROM workout_exercise_notes WHERE workout_id = ${workout.id}`,
-    sql`DELETE FROM workouts WHERE id = ${workout.id}`,
+    workoutSetsDelete.bindParams({ workoutId: workout.id }),
+    workoutSwapsDelete.bindParams({ workoutId: workout.id }),
+    workoutExtrasDelete.bindParams({ workoutId: workout.id }),
+    workoutNotesDelete.bindParams({ workoutId: workout.id }),
+    workoutDelete.bindParams({ id: workout.id }),
   ])
 })
 
@@ -1081,7 +999,6 @@ export const discardWorkout = Effect.fn("discardWorkout")(function* (workoutId: 
  * in progress, and marking it finished comes last, so of two finishes at once only one writes.
  */
 export const finishWorkout = Effect.fn("finishWorkout")(function* (workoutId: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
   const detail = yield* getWorkoutDetail(workoutId)
 
@@ -1096,13 +1013,9 @@ export const finishWorkout = Effect.fn("finishWorkout")(function* (workoutId: nu
   }
 
   const finishedAt = yield* now
-  const unfinished = sql`EXISTS (SELECT 1 FROM workouts WHERE id = ${workoutId} AND finished_at IS NULL)`
 
-  const writes = [
-    // A workout an Apple Watch recorded during this one, brought in before this one was finished.
-    sql`UPDATE health_workouts SET workout_id = ${workoutId}
-      WHERE user_id = ${user.id} AND workout_id IS NULL
-        AND started_at < ${finishedAt} AND ended_at > ${detail.workout.startedAt} AND ${unfinished}`,
+  const writes: Array<Bound> = [
+    healthWorkoutsLink.bindParams({ userId: user.id, workoutId, startedAt: detail.workout.startedAt, finishedAt }),
   ]
 
   for (const exercise of detail.exercises) {
@@ -1117,50 +1030,44 @@ export const finishWorkout = Effect.fn("finishWorkout")(function* (workoutId: nu
 
     if (decision.kind === "hold") {
       if (decision.missStreak !== target.missStreak) {
-        writes.push(sql`UPDATE plan_exercises SET miss_streak = ${decision.missStreak} WHERE id = ${target.id} AND ${unfinished}`)
+        writes.push(planExerciseSetMissStreak.bindParams({ id: target.id, workoutId, missStreak: decision.missStreak }))
       }
 
       continue
     }
 
     writes.push(
-      sql`UPDATE plan_exercises SET target_weight = ${decision.newWeight}, miss_streak = ${decision.missStreak}
-        WHERE id = ${target.id} AND ${unfinished}`,
-      sql`INSERT INTO adjustments (user_id, exercise_id, workout_id, source, old_weight, new_weight, reason, created_at)
-        SELECT ${user.id}, ${exercise.exerciseId}, ${workoutId}, ${"rule"}, ${target.targetWeight},
-          ${decision.newWeight}, ${decision.reason}, ${finishedAt}
-        WHERE ${unfinished}`,
+      planExerciseProgress.bindParams({ id: target.id, workoutId, targetWeight: decision.newWeight, missStreak: decision.missStreak }),
+      adjustmentAddByRule.bindParams({
+        userId: user.id,
+        exerciseId: exercise.exerciseId,
+        workoutId,
+        oldWeight: target.targetWeight,
+        newWeight: decision.newWeight,
+        reason: decision.reason,
+        createdAt: finishedAt,
+      }),
     )
   }
 
-  yield* atomically([...writes, sql`UPDATE workouts SET finished_at = ${finishedAt} WHERE id = ${workoutId} AND finished_at IS NULL`])
+  yield* atomically([...writes, workoutFinish.bindParams({ id: workoutId, finishedAt })])
 
   return { discarded: false, adjustments: yield* adjustmentsWhere({ workoutId, limit: 50 }) }
 })
 
 /** The totals of every finished workout, which a list of the latest ones can't add up to. */
 export const getWorkoutTotals = Effect.fn("getWorkoutTotals")(function* () {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const [totals] = yield* sql<WorkoutTotals>`
-    SELECT COUNT(DISTINCT w.id) AS workouts, COUNT(s.id) AS sets, COALESCE(SUM(s.weight * s.reps), 0) AS volume
-    FROM workouts w LEFT JOIN workout_sets s ON s.workout_id = w.id AND ${sql.unsafe(COUNTED)}
-    WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL`
+  const totals: WorkoutTotals = yield* effect(workoutTotals, { userId: user.id })
 
-  return totals ?? { workouts: 0, sets: 0, volume: 0 }
+  return totals
 })
 
 export const listWorkouts = Effect.fn("listWorkouts")(function* (limit: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  return yield* sql<WorkoutSummary>`
-    SELECT w.id, w.plan_day_id, w.name, w.started_at, w.finished_at, w.notes,
-      COUNT(s.id) AS set_count, COALESCE(SUM(s.weight * s.reps), 0) AS volume
-    FROM workouts w LEFT JOIN workout_sets s ON s.workout_id = w.id AND ${sql.unsafe(COUNTED)}
-    WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL
-    GROUP BY w.id ORDER BY w.started_at DESC LIMIT ${limit}`
+  return yield* effect(workoutList, { userId: user.id, limit })
 })
 
 export interface ActivityEntry {
@@ -1169,25 +1076,16 @@ export interface ActivityEntry {
   readonly kind: WorkoutKind
 }
 
-/** A column with the names of a workout's exercises packed into one text, for kindFromPackedNames. */
-const EXERCISE_NAMES = `(SELECT GROUP_CONCAT(e.name, '${EXERCISE_NAME_SEPARATOR}') FROM workout_sets ks
-  JOIN exercises e ON e.id = ks.exercise_id WHERE ks.workout_id = w.id) AS exercise_names`
-
 /**
  * When each finished workout happened, oldest first: all of them, so a long streak is counted in full.
  * Volume is only added up for the last eight days, which covers this week in any time zone, because
  * that is the only volume shown. Older workouts carry 0, so this stays cheap however long the history.
  */
 export const listActivity = Effect.fn("listActivity")(function* () {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
   const recent = (yield* now) - 8 * 86_400_000
 
-  const rows = yield* sql<Omit<ActivityEntry, "kind"> & { readonly exerciseNames: string | null }>`
-    SELECT w.started_at, COALESCE(SUM(s.weight * s.reps), 0) AS volume, ${sql.unsafe(EXERCISE_NAMES)}
-    FROM workouts w LEFT JOIN workout_sets s ON s.workout_id = w.id AND w.started_at >= ${recent} AND ${sql.unsafe(COUNTED)}
-    WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL
-    GROUP BY w.id ORDER BY w.started_at`
+  const rows = yield* effect(workoutActivity, { userId: user.id, volumeSince: recent, separator: EXERCISE_NAME_SEPARATOR })
 
   return rows.map(({ exerciseNames, ...row }): ActivityEntry => ({ ...row, kind: kindFromPackedNames(exerciseNames) }))
 })
@@ -1202,13 +1100,9 @@ export interface CalendarWorkout {
 
 /** Every finished workout, oldest first, with just what a calendar needs to mark and open it. */
 export const listCalendar = Effect.fn("listCalendar")(function* () {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<Omit<CalendarWorkout, "kind"> & { readonly exerciseNames: string | null }>`
-    SELECT w.id, w.name, w.started_at, ${sql.unsafe(EXERCISE_NAMES)} FROM workouts w
-    WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL
-    ORDER BY w.started_at`
+  const rows = yield* effect(workoutCalendar, { userId: user.id, separator: EXERCISE_NAME_SEPARATOR })
 
   return rows.map(({ exerciseNames, ...row }): CalendarWorkout => ({ ...row, kind: kindFromPackedNames(exerciseNames) }))
 })
@@ -1239,47 +1133,10 @@ export const getHistory = Effect.fn("getHistory")(function* (options: {
   readonly exercise?: string
   readonly limit: number
 }) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
   const exercise = options.exercise?.trim() || null
 
-  const rows = yield* sql<{
-    id: number
-    name: string
-    startedAt: number
-    finishedAt: number
-    notes: string
-    exerciseName: string
-    /** Null on the row for an exercise that has a note but no sets, such as one skipped with a reason. */
-    setId: number | null
-    weight: number
-    reps: number
-    rpe: number | null
-    durationSeconds: number | null
-    distance: number | null
-    note: string
-    type: SetType
-    exerciseNote: string | null
-  }>`
-    SELECT * FROM (
-      SELECT w.id, w.name, w.started_at, w.finished_at, w.notes, e.name AS exercise_name, s.id AS set_id, s.weight,
-        s.reps, s.rpe, s.duration_seconds, s.distance, s.note, s.set_type AS type, n.body AS exercise_note
-      FROM workouts w
-      JOIN workout_sets s ON s.workout_id = w.id
-      JOIN exercises e ON e.id = s.exercise_id
-      LEFT JOIN workout_exercise_notes n ON n.workout_id = w.id AND n.exercise_id = s.exercise_id
-      WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND w.started_at >= ${options.since}
-        AND (${exercise} IS NULL OR e.name = ${exercise})
-      UNION ALL
-      SELECT w.id, w.name, w.started_at, w.finished_at, w.notes, e.name, NULL, 0, 0, NULL, NULL, NULL, '', 'working', n.body
-      FROM workouts w
-      JOIN workout_exercise_notes n ON n.workout_id = w.id
-      JOIN exercises e ON e.id = n.exercise_id
-      WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND w.started_at >= ${options.since}
-        AND (${exercise} IS NULL OR e.name = ${exercise})
-        AND NOT EXISTS (SELECT 1 FROM workout_sets s WHERE s.workout_id = w.id AND s.exercise_id = n.exercise_id)
-    )
-    ORDER BY started_at DESC, set_id IS NULL, set_id`
+  const rows = yield* effect(workoutHistory, { userId: user.id, since: options.since, exercise })
 
   type MutableEntry = { exercise: string; note?: string; sets: Array<HistorySet> }
 
@@ -1287,7 +1144,7 @@ export const getHistory = Effect.fn("getHistory")(function* (options: {
 
   const workouts = new Map<number, Omit<HistoryWorkout, "exercises"> & { exercises: Array<MutableEntry> }>()
 
-  for (const row of rows) {
+  for (const row of rows.map(withSetType)) {
     let workout = workouts.get(row.id)
 
     if (!workout) {
@@ -1347,22 +1204,9 @@ export interface ProgressPoint {
 }
 
 const progressPoints = Effect.fn("progressPoints")(function* (exerciseId: number, limit: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<{
-    workoutId: number
-    startedAt: number
-    weight: number
-    reps: number
-    durationSeconds: number | null
-    distance: number | null
-  }>`
-    SELECT w.id AS workout_id, w.started_at, s.weight, s.reps, s.duration_seconds, s.distance
-    FROM workout_sets s JOIN workouts w ON w.id = s.workout_id
-    WHERE w.user_id = ${user.id} AND w.finished_at IS NOT NULL AND s.exercise_id = ${exerciseId}
-      AND ${sql.unsafe(COUNTED)} AND ${sql.unsafe(PERFORMED)}
-    ORDER BY w.started_at, s.id`
+  const rows = yield* effect(workoutProgress, { userId: user.id, exerciseId })
 
   const points = new Map<number, ProgressPoint>()
 
@@ -1389,33 +1233,24 @@ export const getExerciseProgress = Effect.fn("getExerciseProgress")(function* (
   exercise: { readonly id: number } | { readonly name: string },
   limit: number,
 ) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const rows =
-    "id" in exercise
-      ? yield* sql<{ id: number; name: string }>`
-          SELECT id, name FROM exercises WHERE id = ${exercise.id} AND user_id = ${user.id}`
-      : yield* sql<{ id: number; name: string }>`
-          SELECT id, name FROM exercises WHERE name = ${exercise.name.trim()} AND user_id = ${user.id}`
-
-  const found = rows[0] ?? (yield* new NotFound({ what: "Exercise" }))
+  const found =
+    ("id" in exercise
+      ? yield* effect(exerciseById, { id: exercise.id, userId: user.id })
+      : yield* effect(exerciseByName, { userId: user.id, name: exercise.name.trim() })) ?? (yield* new NotFound({ what: "Exercise" }))
 
   return { exercise: found, points: yield* progressPoints(found.id, limit) }
 })
 
 /** The progress for an exercise by name. An exercise the user has never planned or logged has none, which is not an error. */
 export const getProgressByName = Effect.fn("getProgressByName")(function* (name: string, limit: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<{ id: number; name: string }>`
-    SELECT id, name FROM exercises WHERE name = ${name.trim()} AND user_id = ${user.id}`
-
-  const found = rows[0]
+  const found = yield* effect(exerciseByName, { userId: user.id, name: name.trim() })
   const points: ReadonlyArray<ProgressPoint> = found ? yield* progressPoints(found.id, limit) : []
 
-  return { exercise: found ?? null, points }
+  return { exercise: found, points }
 })
 
 /** Records a workout that already happened (told to the AI coach rather than logged in the app), with all its sets or not at all. */
@@ -1425,7 +1260,6 @@ export const logPastWorkout = Effect.fn("logPastWorkout")(function* (input: {
   readonly notes?: string
   readonly exercises: ReadonlyArray<{ readonly exercise: string; readonly sets: ReadonlyArray<SetInput> }>
 }) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
   const current = yield* now
   const startedAt = input.date ? Date.parse(input.date) : current
@@ -1434,52 +1268,54 @@ export const logPastWorkout = Effect.fn("logPastWorkout")(function* (input: {
 
   if (startedAt > current + 86_400_000) return yield* new Invalid({ reason: "The workout date is in the future" })
 
-  const writes = [
-    sql<{ id: number }>`
-      INSERT INTO workouts (user_id, plan_day_id, name, started_at, finished_at, notes)
-      VALUES (${user.id}, ${null}, ${input.name}, ${startedAt}, ${startedAt}, ${input.notes ?? ""}) RETURNING id`,
-  ]
+  const sets: Array<Bound> = []
 
   for (const entry of input.exercises) {
     const exerciseId = yield* ensureExercise(entry.exercise)
 
     for (const [index, set] of entry.sets.entries()) {
-      // Written together with the workout, whose id is the highest there is.
-      writes.push(sql`
-        INSERT INTO workout_sets
-          (workout_id, exercise_id, set_number, weight, reps, rpe, duration_seconds, distance, note, set_type,
-            created_at)
-        VALUES ((SELECT MAX(id) FROM workouts WHERE user_id = ${user.id}), ${exerciseId}, ${index + 1},
-          ${set.weight}, ${set.reps}, ${set.rpe ?? null}, ${set.durationSeconds ?? null}, ${set.distance || null},
-          ${set.note?.trim() ?? ""}, ${set.type ?? "working"}, ${startedAt})`)
+      sets.push(
+        workoutSetAddPast.bindParams({
+          userId: user.id,
+          exerciseId,
+          setNumber: index + 1,
+          weight: set.weight,
+          reps: set.reps,
+          rpe: set.rpe ?? null,
+          durationSeconds: set.durationSeconds ?? null,
+          distance: set.distance || null,
+          note: set.note?.trim() ?? "",
+          type: set.type ?? "working",
+          createdAt: startedAt,
+        }),
+      )
     }
   }
 
-  const [workouts] = yield* atomically(writes)
+  const [workout] = yield* atomically([
+    workoutAddPast.bindParams({ userId: user.id, name: input.name, at: startedAt, notes: input.notes ?? "" }),
+    ...sets,
+  ])
 
-  return workouts![0]!.id
+  return workout.id
 })
 
 // ---------------------------------------------------------------- coach notes
 
 export const addCoachNote = Effect.fn("addCoachNote")(function* (body: string) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
-  yield* sql`INSERT INTO coach_notes (user_id, body, created_at) VALUES (${user.id}, ${body}, ${yield* now})`
+  yield* effect(coachNoteAdd, { userId: user.id, body, createdAt: yield* now })
 })
 
 export const listCoachNotes = Effect.fn("listCoachNotes")(function* (limit: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  return yield* sql<CoachNote>`
-    SELECT id, body, created_at FROM coach_notes WHERE user_id = ${user.id} ORDER BY created_at DESC, id DESC LIMIT ${limit}`
+  return yield* effect(coachNoteList, { userId: user.id, limit })
 })
 
 export const deleteCoachNote = Effect.fn("deleteCoachNote")(function* (noteId: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
-  yield* sql`DELETE FROM coach_notes WHERE id = ${noteId} AND user_id = ${user.id}`
+  yield* effect(coachNoteDelete, { id: noteId, userId: user.id })
 })
 
 // ---------------------------------------------------------------- today
@@ -1494,29 +1330,33 @@ export interface Measurement {
 }
 
 export const logMeasurement = Effect.fn("logMeasurement")(function* (input: MeasurementInput, measuredAt?: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  yield* sql`
-    INSERT INTO body_measurements (user_id, kind, value, measured_at)
-    VALUES (${user.id}, ${input.kind}, ${input.value}, ${measuredAt ?? (yield* now)})`
+  yield* effect(measurementAdd, {
+    userId: user.id,
+    kind: input.kind,
+    value: input.value,
+    measuredAt: measuredAt ?? (yield* now),
+  })
 })
 
 /** Body measurements, newest first. */
 export const listMeasurements = Effect.fn("listMeasurements")(function* (limit: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  return yield* sql<Measurement>`
-    SELECT id, kind, value, measured_at FROM body_measurements
-    WHERE user_id = ${user.id} ORDER BY measured_at DESC, id DESC LIMIT ${limit}`
+  const rows = yield* effect(measurementList, { userId: user.id, limit })
+
+  return rows.map((row): Measurement => ({
+    ...row,
+    // SAFETY: measurements are written only with a kind from MeasurementInput's or HealthImport's schema.
+    kind: row.kind as MeasurementKind,
+  }))
 })
 
 export const deleteMeasurement = Effect.fn("deleteMeasurement")(function* (measurementId: number) {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  yield* sql`DELETE FROM body_measurements WHERE id = ${measurementId} AND user_id = ${user.id}`
+  yield* effect(measurementDelete, { id: measurementId, userId: user.id })
 })
 
 /** The plan day that follows the most recently finished one, wrapping round. */
@@ -1529,15 +1369,11 @@ export const nextPlanDayId = (plan: Plan | null, lastPlanDayId: number | null): 
 
 /** The plan day of the last finished workout that followed one. Walks from Health, open workouts and ones the coach logged follow none. */
 const lastPlanDayId = Effect.fn("lastPlanDayId")(function* () {
-  const sql = yield* sqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<{ planDayId: number }>`
-    SELECT plan_day_id FROM workouts
-    WHERE user_id = ${user.id} AND finished_at IS NOT NULL AND plan_day_id IS NOT NULL
-    ORDER BY started_at DESC, id DESC LIMIT 1`
+  const last = yield* effect(workoutLastPlanDay, { userId: user.id })
 
-  return rows[0]?.planDayId ?? null
+  return last?.planDayId ?? null
 })
 
 export const getToday = Effect.fn("getToday")(function* () {

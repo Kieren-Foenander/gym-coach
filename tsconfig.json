@@ -14,5 +14,6 @@
     "types": ["vite/client", "@cloudflare/workers-types"],
     "paths": { "~/*": ["./src/*"] }
   },
+  "contentMappers": [{ "package": "reylo", "extensions": [".sql", ".reylo.yaml", ".reylo.yml"] }],
   "include": ["src", "test", "e2e", "tools/seed", "tools/e2e", "alchemy.run.ts", "vite.config.ts", "e2e.config.ts"]
 }

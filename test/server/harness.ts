@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { SqliteClient } from "@effect/sql-sqlite-node"
-import { Effect, Layer, ManagedRuntime, Schema, String as Str } from "effect"
+import { Effect, Layer, ManagedRuntime, Schema } from "effect"
 import type { SqlClient } from "effect/sql"
 import type { CallName } from "~/domain/calls"
 import type { CallInput, CallOutput } from "~/server/calls"
@@ -69,7 +69,7 @@ export const makeServer = (): TestServer => {
   for (const migration of MIGRATIONS) direct.exec(migration)
 
   const runtime = ManagedRuntime.make(
-    SqliteClient.layer({ filename, transformResultNames: Str.snakeToCamel }).pipe(Layer.orDie),
+    SqliteClient.layer({ filename }).pipe(Layer.orDie),
   )
 
   const handle = apiHandlerFor({

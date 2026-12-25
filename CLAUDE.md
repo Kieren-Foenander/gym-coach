@@ -33,6 +33,16 @@ What each change needs:
 - **A screen that is new or changed** gets a browser test in `e2e/web/` for what someone does on it (`bun run e2e`), written with [e2e](https://e2e.com). Tag a test `smoke` (`{ tags: ["smoke"] }`) if it works on an empty database; those also run against the pull request's preview deploy. A screen whose look matters gets a screenshot comparison in `e2e/web/screenshots.e2e.ts`, showing data that doesn't change with the date. When a change is meant to alter how it looks, run the "Update screenshots" workflow on the branch and check the new images in the pull request.
 - **A native screen that is new or changed** gets a step in the native tour, `e2e/native/tour.e2e.ts`, with the same runner (`e2e.config.ts`). It checks what the screen shows by test id, as the browser tests do; a device reads no `data-state`, so assert on an element being there or selected. `.github/workflows/ios-tour.yml` runs it on an iOS Simulator and keeps a recording and screenshots. It is paused until there is an Apple developer account, and runs only when started by hand from the Actions tab. To run it on an Android emulator, see the comment in `e2e.config.ts`.
 
+## Queries
+
+Every query is a `.sql` file in `src/server/sql/`, imported by relative path from `src/server/` only (never from code a client bundles) and run with `effect(query, params)` from `reylo/effect`. [Reylo](https://reylo.dev/docs/sqlite) works out its types from `migrations/` (`bun run db:types` builds the file it reads), so don't write row types by hand or cast a result to fit.
+
+- One statement per file. Name columns as the code reads them: `target_reps AS "targetReps"`.
+- Pass a list as one JSON value (`json_each`, or `::rows(...)` for rows). D1 takes at most 100 bound values.
+- Statements that must all happen or none go through `atomically` (`src/server/atomically.ts`).
+- `::int` refuses a fraction. Apple Health's times can have one, so cast those to `::real` or not at all.
+- A text column with a fixed set of values is only `string` to Reylo. Where the column has a `CHECK`, a `CASE` in the query gives its values as a type.
+
 ## Test ids
 
 Tests find elements by test id and by nothing else. Text, roles, labels, placeholders, CSS classes and page structure all change when the wording or the design does, so a test built on them breaks for no reason. `test/test-ids.test.ts` fails the build if these rules are broken.

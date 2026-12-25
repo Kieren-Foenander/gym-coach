@@ -1,7 +1,7 @@
-import { D1Client } from "@effect/sql-d1"
 import { Clock, Effect, Option, Schema } from "effect"
-import { SqlClient } from "effect/sql"
-import type * as Statement from "effect/sql/Statement"
+import type { SqlClient } from "effect/sql"
+import type { SqlError } from "effect/sql/SqlError"
+import { effect } from "reylo/effect"
 import { daysBetween, daysFrom, shiftDay } from "~/domain/days"
 import {
   afterAsk,
@@ -41,9 +41,52 @@ import {
   type PushMessage,
   type PushOutcome,
   type Subscription,
-  type VapidKeys,
 } from "./push"
 import { CurrentUser } from "./repo"
+import miniDayAddForWrite from "./sql/minis/day_add_for_write.sql"
+import miniDayEnsure from "./sql/minis/day_ensure.sql"
+import miniDaySetTargets from "./sql/minis/day_set_targets.sql"
+import miniDayUnplan from "./sql/minis/day_unplan.sql"
+import miniDays from "./sql/minis/days.sql"
+import miniDaysMet from "./sql/minis/days_met.sql"
+import miniDaysRecompute from "./sql/minis/days_recompute.sql"
+import miniDaysRecomputeOpen from "./sql/minis/days_recompute_open.sql"
+import miniDaysReplan from "./sql/minis/days_replan.sql"
+import miniDaysRetargetOpen from "./sql/minis/days_retarget_open.sql"
+import miniNudgeAdd from "./sql/minis/nudge_add.sql"
+import miniNudgeById from "./sql/minis/nudge_by_id.sql"
+import miniNudgeDelete from "./sql/minis/nudge_delete.sql"
+import miniNudgeDoneBySet from "./sql/minis/nudge_done_by_set.sql"
+import miniNudgeDoneIfAnswered from "./sql/minis/nudge_done_if_answered.sql"
+import miniNudgeLast from "./sql/minis/nudge_last.sql"
+import miniNudgeReopen from "./sql/minis/nudge_reopen.sql"
+import miniNudgeSkip from "./sql/minis/nudge_skip.sql"
+import miniNudgeStillWanted from "./sql/minis/nudge_still_wanted.sql"
+import miniNudgeUsers from "./sql/minis/nudge_users.sql"
+import miniNudges from "./sql/minis/nudges.sql"
+import miniRemovedKey from "./sql/minis/removed_key.sql"
+import miniRemovedKeysAdd from "./sql/minis/removed_keys_add.sql"
+import miniSetAdd from "./sql/minis/set_add.sql"
+import miniSetByClientKey from "./sql/minis/set_by_client_key.sql"
+import miniSetById from "./sql/minis/set_by_id.sql"
+import miniSetDelete from "./sql/minis/set_delete.sql"
+import miniSetKeyAdd from "./sql/minis/set_key_add.sql"
+import miniSetKeysOn from "./sql/minis/set_keys_on.sql"
+import miniSetLoggedAs from "./sql/minis/set_logged_as.sql"
+import miniSetRekey from "./sql/minis/set_rekey.sql"
+import miniSets from "./sql/minis/sets.sql"
+import miniSetsNotAscii from "./sql/minis/sets_not_ascii.sql"
+import miniSettings from "./sql/minis/settings.sql"
+import miniSettingsWrite from "./sql/minis/settings_write.sql"
+import pushKeys from "./sql/push/keys.sql"
+import pushKeysAdd from "./sql/push/keys_add.sql"
+import pushSubscribe from "./sql/push/subscribe.sql"
+import pushSubscriptionForget from "./sql/push/subscription_forget.sql"
+import pushSubscriptionSame from "./sql/push/subscription_same.sql"
+import pushSubscriptions from "./sql/push/subscriptions.sql"
+import pushTestClaim from "./sql/push/test_claim.sql"
+import pushUnsubscribe from "./sql/push/unsubscribe.sql"
+import workoutOpenSince from "./sql/workouts/open_since.sql"
 
 /**
  * Mini workouts on the server: the settings, what was done each day, and the nudges. The
@@ -59,7 +102,8 @@ import { CurrentUser } from "./repo"
  *     stay as they were; users.mini_open_from is the first day still following, and only moves
  *     forward, so a change of time zone cannot open an ended day again;
  *   - a day's plan (next_nudge_at) is only moved on from the value read, under the revision read;
- *   - whether a day is done is worked out by the database as it writes (MET_NOW).
+ *   - whether a day is done is worked out by the database as it writes
+ *     (src/server/sql/minis/days_recompute.sql).
  */
 
 const MINUTE = 60_000
@@ -74,25 +118,6 @@ const WORKOUT_RETRY_MS = 15 * MINUTE
 /** How many times a write refused because something changed meanwhile is worked out again. */
 const ATTEMPTS = 5
 
-// ---------------------------------------------------------------- the database
-
-/** What a statement in a settings batch answers: the new revision, from the one that writes it. */
-interface Won {
-  readonly miniRevision: number
-}
-
-/** Runs three reads as one, so they all see the database as it was at one moment. */
-const readTogether = <A, B, C>(a: Statement.Statement<A>, b: Statement.Statement<B>, c: Statement.Statement<C>) =>
-  Effect.gen(function* () {
-    const d1 = yield* Effect.serviceOption(D1Client.D1Client)
-
-    if (Option.isSome(d1)) return yield* d1.value.batch([a, b, c] as const)
-
-    const sql = yield* SqlClient.SqlClient
-
-    return yield* sql.withTransaction(Effect.all([a, b, c] as const))
-  })
-
 // ---------------------------------------------------------------- settings
 
 const decodeSettings = Schema.decodeUnknownOption(Schema.fromJsonString(MiniSettingsInput))
@@ -104,7 +129,7 @@ export const parseSettings = (json: string): MiniSettings =>
 
 const parseTargets = (json: string): ReadonlyArray<MiniTarget> => Option.getOrElse(decodeTargets(json), () => [])
 
-/** A day's targets as kept: each with the key its sets are matched by (exerciseKey), for MET_NOW. */
+/** A day's targets as kept: each with the key its sets are matched by (exerciseKey), which the database judges the day by. */
 const snapshotOf = (targets: ReadonlyArray<MiniTarget>) =>
   JSON.stringify(targets.map((target) => ({ ...target, key: exerciseKey(target.exercise) })))
 
@@ -117,16 +142,13 @@ interface Stored {
 }
 
 const settingsOf = Effect.fn("minis.settingsOf")(function* (userId: string) {
-  const sql = yield* SqlClient.SqlClient
-
-  const rows = yield* sql<{ miniSettings: string; miniReviewedWeek: string; miniRevision: number; miniOpenFrom: string }>`
-    SELECT mini_settings, mini_reviewed_week, mini_revision, mini_open_from FROM users WHERE id = ${userId}`
+  const row = yield* effect(miniSettings, { userId })
 
   return {
-    settings: parseSettings(rows[0]?.miniSettings ?? ""),
-    reviewedWeek: rows[0]?.miniReviewedWeek ?? "",
-    revision: rows[0]?.miniRevision ?? 0,
-    openFrom: rows[0]?.miniOpenFrom ?? "",
+    settings: parseSettings(row?.miniSettings ?? ""),
+    reviewedWeek: row?.miniReviewedWeek ?? "",
+    revision: row?.miniRevision ?? 0,
+    openFrom: row?.miniOpenFrom ?? "",
   } satisfies Stored
 })
 
@@ -138,23 +160,6 @@ const later = (a: string, b: string) => (a > b ? a : b)
 
 /** The first day still following the settings: not before the mark, nor before the account's today. */
 const openFromOf = (stored: Stored, time: number): string => later(stored.openFrom, accountToday(stored.settings, time) ?? "")
-
-/**
- * Whether every target of the day is done, worked out by the database from the sets there are
- * at the moment it runs: the same rule as isMet in src/domain/minis.ts, matching names by the
- * key JavaScript made (exerciseKey) rather than SQLite's own lower(), which only knows ASCII.
- * It reads the mini_days row being written or looked at.
- */
-const MET_NOW = `(
-  SELECT CASE WHEN COUNT(*) > 0 AND SUM(
-    CASE WHEN COALESCE((
-      SELECT SUM(s.amount) FROM mini_sets s
-      WHERE s.user_id = mini_days.user_id AND s.day = mini_days.day AND s.unit = json_extract(t.value, '$.unit')
-        AND s.exercise_key = json_extract(t.value, '$.key')
-    ), 0) >= json_extract(t.value, '$.daily') THEN 0 ELSE 1 END
-  ) = 0 THEN 1 ELSE 0 END
-  FROM json_each(mini_days.targets) t
-)`
 
 interface SettingsWrite {
   /** The week this write marks as reviewed, or null to leave the mark as it is. */
@@ -176,7 +181,6 @@ interface SettingsWrite {
  * worked out again. Answers the new revision, or null when someone else wrote first.
  */
 const writeSettings = Effect.fn("minis.writeSettings")(function* (userId: string, stored: Stored, settings: MiniSettings, write: SettingsWrite) {
-  const sql = yield* SqlClient.SqlClient
   const { time } = write
   const json = JSON.stringify(settings)
   const revision = stored.revision + 1
@@ -184,50 +188,33 @@ const writeSettings = Effect.fn("minis.writeSettings")(function* (userId: string
   const before = accountToday(stored.settings, time) ?? ""
   const after = accountToday(settings, time) ?? ""
   const token = crypto.randomUUID()
-  // Each statement after the first only does anything if the first went in: the token is this write's own.
-  const won = sql`EXISTS (SELECT 1 FROM users WHERE id = ${userId} AND mini_write_token = ${token})`
-  const openFrom = sql`(SELECT mini_open_from FROM users WHERE id = ${userId})`
+  // Each query after the first only does anything if the first went in: the token is this write's own.
 
   // Set keys kept before 0012 could make them are put right first, so the days this write judges
   // are judged as the app judges them. The day targets' keys are written by the batch itself.
   yield* repairSetKeys(userId)
 
-  const results = yield* atomically([
-    sql<Won>`
-      UPDATE users SET mini_settings = ${json}, mini_revision = ${revision}, mini_write_token = ${token},
-        mini_reviewed_week = COALESCE(${write.reviewedWeek}, mini_reviewed_week),
-        mini_open_from = MAX(mini_open_from, ${before}, ${after})
-      WHERE id = ${userId} AND mini_revision = ${stored.revision}
-      RETURNING mini_revision`,
-    sql<Won>`
-      INSERT INTO mini_days (user_id, day, targets, targets_revision)
-      SELECT ${userId}, ${write.day}, ${targets}, ${revision} WHERE ${won} AND ${write.day} >= ${openFrom}
-      ON CONFLICT (user_id, day) DO NOTHING`,
-    sql<Won>`
-      UPDATE mini_days SET targets = ${targets}, targets_revision = ${revision}
-      WHERE user_id = ${userId} AND day >= ${openFrom} AND targets_revision < ${revision} AND ${won}`,
-    sql<Won>`
-      UPDATE mini_days SET next_nudge_at = NULL
-      WHERE user_id = ${userId} AND day = ${write.day} AND day >= ${openFrom} AND ${won}`,
-    sql<Won>`
-      UPDATE mini_days SET
-        met = ${sql.unsafe(MET_NOW)},
-        next_nudge_at = CASE WHEN next_nudge_at = 0 AND ${sql.unsafe(MET_NOW)} = 0 THEN NULL ELSE next_nudge_at END
-      WHERE user_id = ${userId} AND day >= ${openFrom} AND ${won}`,
+  const [written] = yield* atomically([
+    miniSettingsWrite.bindParams({
+      userId,
+      settings: json,
+      revision,
+      readRevision: stored.revision,
+      token,
+      reviewedWeek: write.reviewedWeek,
+      todayBefore: before,
+      todayAfter: after,
+    }),
+    miniDayAddForWrite.bindParams({ userId, day: write.day, targets, revision, token }),
+    miniDaysRetargetOpen.bindParams({ userId, targets, revision, token }),
+    miniDayUnplan.bindParams({ userId, day: write.day, token }),
+    miniDaysRecomputeOpen.bindParams({ userId, token }),
   ])
 
-  return results[0]?.[0]?.miniRevision ?? null
+  return written?.revision ?? null
 })
 
 // ---------------------------------------------------------------- days
-
-interface DayRow {
-  readonly day: string
-  readonly targets: string
-  readonly met: number
-  readonly nextNudgeAt: number | null
-  readonly targetsRevision: number
-}
 
 export interface MiniDay {
   readonly day: string
@@ -236,24 +223,9 @@ export interface MiniDay {
   readonly met: boolean
 }
 
-const ENTRY_COLUMNS = `id, day, exercise, unit, amount, nudge_id, created_at`
+const entriesOn = (userId: string, from: string, to: string) => effect(miniSets, { userId, from, to })
 
-const entriesOn = Effect.fn("minis.entriesOn")(function* (userId: string, from: string, to: string) {
-  const sql = yield* SqlClient.SqlClient
-
-  return yield* sql<MiniEntry>`
-    SELECT ${sql.unsafe(ENTRY_COLUMNS)} FROM mini_sets
-    WHERE user_id = ${userId} AND day >= ${from} AND day <= ${to}
-    ORDER BY day, created_at, id`
-})
-
-const dayRows = Effect.fn("minis.dayRows")(function* (userId: string, from: string, to: string) {
-  const sql = yield* SqlClient.SqlClient
-
-  return yield* sql<DayRow>`
-    SELECT day, targets, met, next_nudge_at, targets_revision FROM mini_days
-    WHERE user_id = ${userId} AND day >= ${from} AND day <= ${to}`
-})
+const dayRows = (userId: string, from: string, to: string) => effect(miniDays, { userId, from, to })
 
 /**
  * Brings a day's keys up to date before it is judged: its sets' keys, and its targets' keys,
@@ -266,50 +238,35 @@ const dayRows = Effect.fn("minis.dayRows")(function* (userId: string, from: stri
  * have a key that differs from exerciseKey's, and only those are read.
  */
 const repairSetKeys = Effect.fn("minis.repairSetKeys")(function* (userId: string) {
-  const sql = yield* SqlClient.SqlClient
-
-  const candidates = yield* sql<{ id: number; exercise: string; exerciseKey: string }>`
-    SELECT id, exercise, exercise_key FROM mini_sets WHERE user_id = ${userId} AND exercise GLOB '*[^ -~]*'`
+  const candidates = yield* effect(miniSetsNotAscii, { userId })
 
   const wrong = candidates.filter((set) => set.exerciseKey !== exerciseKey(set.exercise))
 
   if (wrong.length > 0) {
-    yield* atomically(wrong.map((set) => sql`UPDATE mini_sets SET exercise_key = ${exerciseKey(set.exercise)} WHERE id = ${set.id}`))
+    yield* atomically(wrong.map((set) => miniSetRekey.bindParams({ id: set.id, exerciseKey: exerciseKey(set.exercise) })))
   }
 })
 
 const repairKeys = Effect.fn("minis.repairKeys")(function* (userId: string, day: string) {
-  const sql = yield* SqlClient.SqlClient
-
-  const sets = yield* sql<{ id: number; exercise: string; exerciseKey: string }>`
-    SELECT id, exercise, exercise_key FROM mini_sets WHERE user_id = ${userId} AND day = ${day}`
+  const sets = yield* effect(miniSetKeysOn, { userId, day })
 
   for (const set of sets) {
     if (set.exerciseKey !== exerciseKey(set.exercise)) {
-      yield* sql`UPDATE mini_sets SET exercise_key = ${exerciseKey(set.exercise)} WHERE id = ${set.id}`
+      yield* effect(miniSetRekey, { id: set.id, exerciseKey: exerciseKey(set.exercise) })
     }
   }
 
   const row = (yield* dayRows(userId, day, day))[0]
 
   if (row && row.targets !== snapshotOf(parseTargets(row.targets))) {
-    // Only if no one has changed them since: the targets are compared as they were read.
-    yield* sql`UPDATE mini_days SET targets = ${snapshotOf(parseTargets(row.targets))}
-      WHERE user_id = ${userId} AND day = ${day} AND targets = ${row.targets}`
+    yield* effect(miniDaySetTargets, { userId, day, targets: snapshotOf(parseTargets(row.targets)), readTargets: row.targets })
   }
 })
 
 /** Works out again whether a day is done, from what is there when it runs. */
 const recomputeMet = Effect.fn("minis.recomputeMet")(function* (userId: string, day: string) {
-  const sql = yield* SqlClient.SqlClient
-
   yield* repairKeys(userId, day)
-  // A day that had run out of nudges plans again when more is now needed, such as after a set was removed.
-  yield* sql`
-    UPDATE mini_days SET
-      met = ${sql.unsafe(MET_NOW)},
-      next_nudge_at = CASE WHEN next_nudge_at = 0 AND ${sql.unsafe(MET_NOW)} = 0 THEN NULL ELSE next_nudge_at END
-    WHERE user_id = ${userId} AND day = ${day}`
+  yield* effect(miniDaysRecompute, { userId, day })
 })
 
 /**
@@ -364,7 +321,6 @@ const reviewWeek = Effect.fn("minis.reviewWeek")(function* (userId: string) {
  * Last week is reviewed first.
  */
 const ensureDay = Effect.fn("minis.ensureDay")(function* (userId: string, day: string) {
-  const sql = yield* SqlClient.SqlClient
   const time = yield* Clock.currentTimeMillis
 
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
@@ -374,20 +330,13 @@ const ensureDay = Effect.fn("minis.ensureDay")(function* (userId: string, day: s
 
     if (existing && (!open || existing.targetsRevision >= stored.revision)) return { row: existing, stored }
 
-    const written = yield* sql<{ day: string }>`
-      INSERT INTO mini_days (user_id, day, targets, targets_revision)
-      SELECT ${userId}, ${day}, ${snapshotOf(stored.settings.targets)}, ${stored.revision}
-      WHERE EXISTS (SELECT 1 FROM users WHERE id = ${userId} AND mini_revision = ${stored.revision})
-      ON CONFLICT (user_id, day) DO UPDATE SET targets = excluded.targets, targets_revision = excluded.targets_revision
-      WHERE mini_days.targets_revision < excluded.targets_revision
-        AND mini_days.day >= (SELECT mini_open_from FROM users WHERE id = ${userId})
-      RETURNING day`
+    const written = yield* effect(miniDayEnsure, { userId, day, targets: snapshotOf(stored.settings.targets), revision: stored.revision })
 
-    if (written.length > 0 && existing) yield* recomputeMet(userId, day)
+    if (written && existing) yield* recomputeMet(userId, day)
 
     const row = (yield* dayRows(userId, day, day))[0]
 
-    if (row && (written.length > 0 || !open || row.targetsRevision >= stored.revision)) return { row, stored }
+    if (row && (written || !open || row.targetsRevision >= stored.revision)) return { row, stored }
   }
 
   return yield* new Invalid({ reason: "The settings were changing at the same time. Try again." })
@@ -428,7 +377,6 @@ const checkSpan = (from: string, to: string) => {
  * day's progress and its place in the streak come from the same targets.
  */
 export const getMinis = Effect.fn("getMinis")(function* (from: string, to: string) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
   yield* checkSpan(from, to)
@@ -436,27 +384,16 @@ export const getMinis = Effect.fn("getMinis")(function* (from: string, to: strin
   const { settings } = yield* settingsOf(user.id)
 
   // The days, their sets and the streak together, as they were at one moment, so they agree.
-  const [rows, entries, metDays] = yield* readTogether(
-    sql<DayRow>`
-      SELECT day, targets, met, next_nudge_at, targets_revision FROM mini_days
-      WHERE user_id = ${user.id} AND day >= ${from} AND day <= ${to}`,
-    sql<MiniEntry>`
-      SELECT ${sql.unsafe(ENTRY_COLUMNS)} FROM mini_sets
-      WHERE user_id = ${user.id} AND day >= ${from} AND day <= ${to}
-      ORDER BY day, created_at, id`,
-    sql<{ day: string }>`SELECT day FROM mini_days WHERE user_id = ${user.id} AND met = 1 ORDER BY day`,
-  )
+  const [rows, entries, metDays] = yield* atomically([
+    miniDays.bindParams({ userId: user.id, from, to }),
+    miniSets.bindParams({ userId: user.id, from, to }),
+    miniDaysMet.bindParams({ userId: user.id }),
+  ])
 
   const { nudges, devices, keys } = yield* Effect.all(
     {
-      // A nudge is done when a set answers it, whatever was last written to its status.
-      nudges: sql<MiniNudge>`
-        SELECT n.id, n.day, n.exercise, n.unit, n.amount, n.sent_at,
-          CASE WHEN EXISTS (SELECT 1 FROM mini_sets s WHERE s.nudge_id = n.id) THEN 'done'
-            WHEN n.status = 'skipped' THEN 'skipped' ELSE 'sent' END AS status
-        FROM mini_nudges n
-        WHERE n.user_id = ${user.id} AND n.day >= ${from} AND n.day <= ${to} ORDER BY n.sent_at, n.id`,
-      devices: sql<{ endpoint: string }>`SELECT endpoint FROM push_subscriptions WHERE user_id = ${user.id} ORDER BY id`,
+      nudges: effect(miniNudges, { userId: user.id, from, to }),
+      devices: effect(pushSubscriptions, { userId: user.id }),
       keys: vapidKeys,
     },
     { concurrency: 3 },
@@ -784,16 +721,12 @@ interface SetPlace {
  * Anything later cannot.
  */
 export const logMini = Effect.fn("logMini")(function* (input: MiniSetInput) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
   const time = yield* Clock.currentTimeMillis
 
   const finish = Effect.fn("minis.finishSet")(function* (entry: MiniEntry) {
-    // Only while the set is still there: one taken back since leaves its nudge open to answer or skip.
     if (entry.nudgeId !== null) {
-      yield* sql`
-        UPDATE mini_nudges SET status = 'done' WHERE id = ${entry.nudgeId} AND user_id = ${user.id}
-          AND EXISTS (SELECT 1 FROM mini_sets WHERE id = ${entry.id} AND user_id = ${user.id})`
+      yield* effect(miniNudgeDoneBySet, { id: entry.nudgeId, setId: entry.id, userId: user.id })
     }
 
     yield* refreshDay(user.id, entry.day)
@@ -807,26 +740,20 @@ export const logMini = Effect.fn("logMini")(function* (input: MiniSetInput) {
   }
 
   if (input.clientKey !== undefined) {
-    // Any set logged under this key, as its own or as an answer it was given (mini_set_keys).
-    const again = yield* sql<MiniEntry>`
-      SELECT ${sql.unsafe(ENTRY_COLUMNS.split(", ").map((column) => `s.${column}`).join(", "))} FROM mini_sets s
-      JOIN mini_set_keys k ON k.set_id = s.id
-      WHERE k.user_id = ${user.id} AND k.client_key = ${input.clientKey} AND s.user_id = ${user.id}`
+    const again = yield* effect(miniSetByClientKey, { userId: user.id, clientKey: input.clientKey })
 
-    if (again[0]) return yield* finish(again[0])
+    if (again) return yield* finish(again)
 
     // Taken back since, on this device or another: it stays taken back.
-    const removed = yield* sql<{ clientKey: string }>`
-      SELECT client_key FROM mini_removed_keys WHERE user_id = ${user.id} AND client_key = ${input.clientKey}`
+    const removed = yield* effect(miniRemovedKey, { userId: user.id, clientKey: input.clientKey })
 
-    if (removed.length > 0) return yield* new Invalid({ reason: "That set was taken back since, so it was not logged again." })
+    if (removed) return yield* new Invalid({ reason: "That set was taken back since, so it was not logged again." })
   }
 
   let set: SetPlace = { day: input.day, exercise: input.exercise, unit: input.unit, nudgeId: null }
 
   if (input.nudgeId !== undefined) {
-    const nudge = (yield* sql<Pick<MiniNudge, "id" | "day" | "exercise" | "unit">>`
-      SELECT id, day, exercise, unit FROM mini_nudges WHERE id = ${input.nudgeId} AND user_id = ${user.id}`)[0]
+    const nudge = yield* effect(miniNudgeById, { id: input.nudgeId, userId: user.id })
 
     if (!nudge) return yield* new NotFound({ what: `Nudge ${input.nudgeId}` })
 
@@ -854,41 +781,29 @@ export const logMini = Effect.fn("logMini")(function* (input: MiniSetInput) {
   // the way leaves nothing logged: a retry, with a fresh key or none, logs it once. A second
   // answer to the same nudge is left out by its unique index, and answered with the first.
   // A key taken back is checked in the same batch as the insert, so it cannot be taken back in between.
-  const removedKey = sql`EXISTS (SELECT 1 FROM mini_removed_keys WHERE user_id = ${user.id} AND client_key = ${input.clientKey ?? null})`
+  const clientKey = input.clientKey ?? null
 
   const [inserted, , refused] = yield* atomically([
-    sql<MiniEntry>`
-      INSERT OR IGNORE INTO mini_sets (user_id, day, exercise, exercise_key, unit, amount, nudge_id, client_key, created_at)
-      SELECT ${user.id}, ${set.day}, ${exercise}, ${exerciseKey(exercise)}, ${unit}, ${input.amount}, ${set.nudgeId},
-        ${input.clientKey ?? null}, ${time}
-      WHERE NOT ${removedKey}
-      RETURNING ${sql.unsafe(ENTRY_COLUMNS)}`,
-    // The key answers to whichever set it was given: the new one, or the nudge's answer already in.
-    sql<MiniEntry>`
-      INSERT OR IGNORE INTO mini_set_keys (user_id, client_key, set_id)
-      SELECT ${user.id}, ${input.clientKey ?? null}, id FROM mini_sets
-      WHERE ${input.clientKey ?? null} IS NOT NULL AND NOT ${removedKey} AND user_id = ${user.id}
-        AND (client_key = ${input.clientKey ?? null} OR nudge_id = ${set.nudgeId})
-      LIMIT 1`,
-    sql<MiniEntry>`SELECT 1 AS id WHERE ${removedKey}`,
-    // Answered only when a set for it is in: a refused retry leaves the nudge as it was.
-    sql<MiniEntry>`
-      UPDATE mini_nudges SET status = 'done' WHERE id = ${set.nudgeId} AND user_id = ${user.id}
-        AND EXISTS (SELECT 1 FROM mini_sets WHERE nudge_id = ${set.nudgeId} AND user_id = ${user.id})`,
-    sql<MiniEntry>`
-      UPDATE mini_days SET
-        met = ${sql.unsafe(MET_NOW)},
-        next_nudge_at = CASE WHEN next_nudge_at = 0 AND ${sql.unsafe(MET_NOW)} = 0 THEN NULL ELSE next_nudge_at END
-      WHERE user_id = ${user.id} AND day = ${set.day}`,
+    miniSetAdd.bindParams({
+      userId: user.id,
+      day: set.day,
+      exercise,
+      exerciseKey: exerciseKey(exercise),
+      unit,
+      amount: input.amount,
+      nudgeId: set.nudgeId,
+      clientKey,
+      createdAt: time,
+    }),
+    miniSetKeyAdd.bindParams({ userId: user.id, clientKey, nudgeId: set.nudgeId }),
+    miniRemovedKey.bindParams({ userId: user.id, clientKey }),
+    miniNudgeDoneIfAnswered.bindParams({ id: set.nudgeId, userId: user.id }),
+    miniDaysRecompute.bindParams({ userId: user.id, day: set.day }),
   ])
 
-  if (refused && refused.length > 0) return yield* new Invalid({ reason: "That set was taken back since, so it was not logged again." })
+  if (refused) return yield* new Invalid({ reason: "That set was taken back since, so it was not logged again." })
 
-  const entry =
-    inserted?.[0] ??
-    (yield* sql<MiniEntry>`
-      SELECT ${sql.unsafe(ENTRY_COLUMNS)} FROM mini_sets
-      WHERE user_id = ${user.id} AND (nudge_id = ${set.nudgeId} OR client_key = ${input.clientKey ?? null})`)[0]
+  const entry = inserted ?? (yield* effect(miniSetLoggedAs, { userId: user.id, nudgeId: set.nudgeId, clientKey }))
 
   if (!entry) return yield* new Invalid({ reason: "That set could not be logged. Try again." })
 
@@ -900,11 +815,9 @@ export const logMini = Effect.fn("logMini")(function* (input: MiniSetInput) {
  * again in one atomic batch, so a failure part of the way leaves nothing changed, and a retry finds the set still there.
  */
 export const deleteMini = Effect.fn("deleteMini")(function* (entryId: number) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
-  const removed = (yield* sql<{ day: string; nudgeId: number | null }>`
-    SELECT day, nudge_id FROM mini_sets WHERE id = ${entryId} AND user_id = ${user.id}`)[0]
+  const removed = yield* effect(miniSetById, { id: entryId, userId: user.id })
 
   if (!removed) return yield* new NotFound({ what: `Mini workout set ${entryId}` })
 
@@ -912,38 +825,26 @@ export const deleteMini = Effect.fn("deleteMini")(function* (entryId: number) {
   yield* repairKeys(user.id, removed.day)
 
   const [, deleted] = yield* atomically([
-    // Every key it was logged or answered under is kept, so a device trying any of them again is told it was taken back.
-    sql<Won>`
-      INSERT OR IGNORE INTO mini_removed_keys (user_id, client_key)
-      SELECT user_id, client_key FROM mini_sets WHERE id = ${entryId} AND user_id = ${user.id} AND client_key IS NOT NULL
-      UNION SELECT user_id, client_key FROM mini_set_keys WHERE set_id = ${entryId} AND user_id = ${user.id}`,
-    sql<Won>`DELETE FROM mini_sets WHERE id = ${entryId} AND user_id = ${user.id} RETURNING 0 AS mini_revision`,
-    sql<Won>`UPDATE mini_nudges SET status = 'sent' WHERE id = ${removed.nudgeId} AND user_id = ${user.id}`,
-    sql<Won>`
-      UPDATE mini_days SET
-        met = ${sql.unsafe(MET_NOW)},
-        next_nudge_at = CASE WHEN next_nudge_at = 0 AND ${sql.unsafe(MET_NOW)} = 0 THEN NULL ELSE next_nudge_at END
-      WHERE user_id = ${user.id} AND day = ${removed.day}`,
+    miniRemovedKeysAdd.bindParams({ setId: entryId, userId: user.id }),
+    miniSetDelete.bindParams({ id: entryId, userId: user.id }),
+    miniNudgeReopen.bindParams({ id: removed.nudgeId, userId: user.id }),
+    miniDaysRecompute.bindParams({ userId: user.id, day: removed.day }),
   ])
 
   // Taken back by another request in the moment between: it is gone either way.
-  if (!deleted || deleted.length === 0) return yield* new NotFound({ what: `Mini workout set ${entryId}` })
+  if (!deleted) return yield* new NotFound({ what: `Mini workout set ${entryId}` })
 })
 
 /** Marks a nudge as passed over, so its page stops asking. */
 export const skipNudge = Effect.fn("skipNudge")(function* (nudgeId: number) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
-  const rows = yield* sql<{ id: number }>`
-    UPDATE mini_nudges SET status = 'skipped' WHERE id = ${nudgeId} AND user_id = ${user.id}
-      AND (status = 'sent' OR (status = 'done' AND NOT EXISTS (SELECT 1 FROM mini_sets WHERE nudge_id = ${nudgeId} AND user_id = ${user.id})))
-    RETURNING id`
+  const skipped = yield* effect(miniNudgeSkip, { id: nudgeId, userId: user.id })
 
-  if (rows.length === 0) {
-    const known = yield* sql<{ id: number }>`SELECT id FROM mini_nudges WHERE id = ${nudgeId} AND user_id = ${user.id}`
+  if (!skipped) {
+    const known = yield* effect(miniNudgeById, { id: nudgeId, userId: user.id })
 
-    if (known.length === 0) return yield* new NotFound({ what: `Nudge ${nudgeId}` })
+    if (!known) return yield* new NotFound({ what: `Nudge ${nudgeId}` })
   }
 })
 
@@ -951,18 +852,15 @@ export const skipNudge = Effect.fn("skipNudge")(function* (nudgeId: number) {
 
 /** This server's signing keys, made and kept the first time anything needs them. */
 export const vapidKeys = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient
-  const kept = yield* sql<VapidKeys>`SELECT public_key, private_key FROM push_keys WHERE id = 1`
+  const kept = yield* effect(pushKeys)
 
-  if (kept[0]) return kept[0]
+  if (kept) return kept
 
   const made = yield* Effect.promise(generateVapidKeys)
 
-  // Two requests at once may both make a pair; the first one kept wins and both read it back.
-  yield* sql`INSERT INTO push_keys (id, public_key, private_key) VALUES (1, ${made.publicKey}, ${made.privateKey})
-    ON CONFLICT (id) DO NOTHING`
+  yield* effect(pushKeysAdd, made)
 
-  return (yield* sql<VapidKeys>`SELECT public_key, private_key FROM push_keys WHERE id = 1`)[0]!
+  return (yield* effect(pushKeys))!
 })
 
 /**
@@ -970,22 +868,23 @@ export const vapidKeys = Effect.gen(function* () {
  * address the request came to, which the transport supplies (src/functions/api.ts, src/server/http.ts).
  */
 export const subscribePush = Effect.fn("subscribePush")(function* (subscription: PushSubscriptionInput, origin: string) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
   const time = yield* Clock.currentTimeMillis
 
-  yield* sql`
-    INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, origin, created_at)
-    VALUES (${user.id}, ${subscription.endpoint}, ${subscription.keys.p256dh}, ${subscription.keys.auth}, ${origin}, ${time})
-    ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth,
-      origin = excluded.origin`
+  yield* effect(pushSubscribe, {
+    userId: user.id,
+    endpoint: subscription.endpoint,
+    p256dh: subscription.keys.p256dh,
+    auth: subscription.keys.auth,
+    origin,
+    createdAt: time,
+  })
 })
 
 export const unsubscribePush = Effect.fn("unsubscribePush")(function* (endpoint: string) {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
 
-  yield* sql`DELETE FROM push_subscriptions WHERE endpoint = ${endpoint} AND user_id = ${user.id}`
+  yield* effect(pushUnsubscribe, { endpoint, userId: user.id })
 })
 
 interface SubscriptionRow extends Subscription {
@@ -993,11 +892,13 @@ interface SubscriptionRow extends Subscription {
   readonly origin: string
 }
 
-const subscriptionsOf = Effect.fn("minis.subscriptionsOf")(function* (userId: string) {
-  const sql = yield* SqlClient.SqlClient
-
-  return yield* sql<SubscriptionRow>`SELECT id, endpoint, p256dh, auth, origin FROM push_subscriptions WHERE user_id = ${userId}`
-})
+/** A browser as it was when the push to it was prepared: moved to another account or signed up again, it no longer matches. */
+interface SameSubscription {
+  readonly id: number
+  readonly userId: string
+  readonly p256dh: string
+  readonly auth: string
+}
 
 /** What came of pushing to a user's browsers. `cancelled`: how many were not posted, because the last check said not to. */
 interface Delivery {
@@ -1011,22 +912,21 @@ interface Delivery {
  * gone. The pushes are all encrypted and signed first. Then each is posted, one after another,
  * only after a last check made just before it, as late as it can be: that the browser still belongs to this user
  * with the same keys (it may have been signed in to another account meanwhile), and that
- * `stillWanted` still holds. A subscription is only forgotten if it is still the one sent to.
+ * the push is still wanted (`lastCheck`). A subscription is only forgotten if it is still the one sent to.
  */
 const pushToUser = Effect.fn("minis.pushToUser")(function* (
   userId: string,
   message: PushMessage,
   time: number,
   expiresAt?: number,
-  /** What must still be true for each post, checked by the database in the same query as the browser's owner. */
-  stillWanted?: Statement.Statement<Won>,
+  /** The last check before each post: answers nothing when the browser is not this user's any more, or the push not wanted. */
+  lastCheck: (subscription: SameSubscription) => Effect.Effect<{ readonly id: number } | null, SqlError, SqlClient.SqlClient> = (subscription) =>
+    effect(pushSubscriptionSame, subscription),
 ) {
-  const sql = yield* SqlClient.SqlClient
   const keys = yield* vapidKeys
-  const subscriptions = yield* subscriptionsOf(userId)
+  const subscriptions = yield* effect(pushSubscriptions, { userId })
 
-  const same = (subscription: SubscriptionRow) =>
-    sql`id = ${subscription.id} AND user_id = ${userId} AND p256dh = ${subscription.p256dh} AND auth = ${subscription.auth}`
+  const same = ({ id, p256dh, auth }: SubscriptionRow): SameSubscription => ({ id, userId, p256dh, auth })
 
   const prepared = yield* Effect.forEach(
     subscriptions,
@@ -1042,7 +942,7 @@ const pushToUser = Effect.fn("minis.pushToUser")(function* (
     prepared,
     Effect.fnUntraced(function* ({ subscription, push }) {
       if (push === "gone") {
-        yield* sql`DELETE FROM push_subscriptions WHERE ${same(subscription)}`
+        yield* effect(pushSubscriptionForget, same(subscription))
 
         return "gone" as const
       }
@@ -1050,14 +950,11 @@ const pushToUser = Effect.fn("minis.pushToUser")(function* (
       if (push === "failed") return "failed" as const
 
       // One query, the last thing before the post: the browser is still this user's, and the push still wanted.
-      const wanted = stillWanted ?? sql<Won>`1 = 1`
-      const go = yield* sql<{ id: number }>`SELECT id FROM push_subscriptions WHERE ${same(subscription)} AND ${wanted}`
-
-      if (go.length === 0) return "cancelled" as const
+      if ((yield* lastCheck(same(subscription))) === null) return "cancelled" as const
 
       const outcome: PushOutcome = yield* Effect.promise((): Promise<PushOutcome> => dispatchPush(push).catch(() => "failed"))
 
-      if (outcome === "gone") yield* sql`DELETE FROM push_subscriptions WHERE ${same(subscription)}`
+      if (outcome === "gone") yield* effect(pushSubscriptionForget, same(subscription))
 
       return outcome
     }),
@@ -1078,15 +975,11 @@ const TEST_INTERVAL_MS = 30_000
 
 /** Sends a notification now, to check nudges reach the phone. At most one every 30 seconds. */
 export const testPush = Effect.fn("testPush")(function* () {
-  const sql = yield* SqlClient.SqlClient
   const user = yield* CurrentUser
   const time = yield* Clock.currentTimeMillis
+  const allowed = yield* effect(pushTestClaim, { userId: user.id, now: time, lastBefore: time - TEST_INTERVAL_MS })
 
-  const allowed = yield* sql<{ id: string }>`
-    UPDATE users SET push_tested_at = ${time}
-    WHERE id = ${user.id} AND (push_tested_at IS NULL OR push_tested_at <= ${time - TEST_INTERVAL_MS}) RETURNING id`
-
-  if (allowed.length === 0) return yield* new Invalid({ reason: "A test was just sent. Wait half a minute before sending another." })
+  if (!allowed) return yield* new Invalid({ reason: "A test was just sent. Wait half a minute before sending another." })
 
   const { sent, failed } = yield* pushToUser(
     user.id,
@@ -1110,11 +1003,8 @@ export interface NudgeRun {
  * out when it is sent, from what has been done so far, so a skipped nudge is made up later.
  */
 export const runNudges = Effect.fn("runNudges")(function* (time: number, random: () => number = Math.random) {
-  const sql = yield* SqlClient.SqlClient
 
-  const users = yield* sql<{ id: string; miniSettings: string }>`
-    SELECT u.id, u.mini_settings FROM users u
-    WHERE u.mini_settings != '' AND EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.user_id = u.id)`
+  const users = yield* effect(miniNudgeUsers)
 
   let sent = 0
 
@@ -1155,7 +1045,6 @@ type DayIs = "any" | "met" | "open"
  * user, on whatever day that was.
  */
 const nudgeUser = Effect.fn("minis.nudgeUser")(function* (userId: string, time: number, random: () => number) {
-  const sql = yield* SqlClient.SqlClient
   const before = yield* settingsOf(userId)
 
   // Nothing is kept for a day until its window is open, nor for a day that has ended (after a move west, say).
@@ -1182,23 +1071,13 @@ const nudgeUser = Effect.fn("minis.nudgeUser")(function* (userId: string, time: 
   const minutesLeft = settings.endMinute - now.minute
   const gap = settings.gapMinutes * MINUTE
   const lastRun = time + lastRunWithin(minutesLeft) * MINUTE
-  // The settings are the ones this run planned under, and its day has not ended where the account is.
-  const current = sql`EXISTS (SELECT 1 FROM users WHERE id = ${userId} AND mini_revision = ${revision} AND mini_open_from <= ${now.day})`
-  const dayIs = (state: DayIs) => sql.unsafe(state === "any" ? "1 = 1" : `${MET_NOW} = ${state === "met" ? 1 : 0}`)
 
   /** Moves the plan on from what this run read, unless someone else already has, the settings changed, or the day is not `state`. */
   const replace = (from: number | null, to: number | null, state: DayIs = "any") =>
-    Effect.map(
-      sql<{ day: string }>`
-        UPDATE mini_days SET next_nudge_at = ${to}
-        WHERE user_id = ${userId} AND day = ${now.day} AND next_nudge_at IS ${from} AND ${current} AND ${dayIs(state)}
-        RETURNING day`,
-      (rows) => rows.length > 0,
-    )
+    Effect.map(effect(miniDaysReplan, { userId, day: now.day, from, to, dayIs: state, revision }), (moved) => moved !== null)
 
   // The last nudge on any day: one sent just before midnight still keeps the gap after it.
-  const last = (yield* sql<{ exercise: string; sentAt: number }>`
-    SELECT exercise, sent_at FROM mini_nudges WHERE user_id = ${userId} ORDER BY sent_at DESC, id DESC LIMIT 1`)[0]
+  const last = yield* effect(miniNudgeLast, { userId })
 
   const earliest = last ? last.sentAt + gap : time
 
@@ -1236,10 +1115,9 @@ const nudgeUser = Effect.fn("minis.nudgeUser")(function* (userId: string, time: 
 
   if (!(yield* replace(row.nextNudgeAt, claim))) return false
 
-  const training = yield* sql<{ id: number }>`
-    SELECT id FROM workouts WHERE user_id = ${userId} AND finished_at IS NULL AND started_at > ${time - WORKOUT_HOLD_MS} LIMIT 1`
+  const training = yield* effect(workoutOpenSince, { userId, since: time - WORKOUT_HOLD_MS })
 
-  if (training.length > 0) {
+  if (training) {
     yield* replace(claim, time + WORKOUT_RETRY_MS)
 
     return false
@@ -1254,20 +1132,20 @@ const nudgeUser = Effect.fn("minis.nudgeUser")(function* (userId: string, time: 
     return false
   }
 
-  // Whether this run may still send: it holds the claim, the settings are the ones it planned
-  // under, the day is not done, neither is the exercise it asks for, and no workout has begun.
-  const holds = sql<Won>`
-    EXISTS (SELECT 1 FROM mini_days WHERE user_id = ${userId} AND day = ${now.day} AND next_nudge_at = ${claim}
-      AND ${dayIs("open")})
-    AND ${current}
-    AND COALESCE((SELECT SUM(amount) FROM mini_sets WHERE user_id = ${userId} AND day = ${now.day}
-      AND exercise_key = ${exerciseKey(ask.exercise)} AND unit = ${ask.unit}), 0) < ${ask.target}
-    AND NOT EXISTS (SELECT 1 FROM workouts WHERE user_id = ${userId} AND finished_at IS NULL AND started_at > ${time - WORKOUT_HOLD_MS})`
+  // What the database checks to say this run may still send: it holds the claim, the settings are the ones it
+  // planned under, the day is not done, neither is the exercise it asks for, and no workout has begun.
+  const holds = {
+    userId,
+    day: now.day,
+    claim,
+    revision,
+    exerciseKey: exerciseKey(ask.exercise),
+    unit: ask.unit,
+    target: ask.target,
+    trainingSince: time - WORKOUT_HOLD_MS,
+  }
 
-  const nudge = (yield* sql<{ id: number }>`
-    INSERT INTO mini_nudges (user_id, day, exercise, unit, amount, sent_at)
-    SELECT ${userId}, ${now.day}, ${ask.exercise}, ${ask.unit}, ${ask.amount}, ${time} WHERE ${holds}
-    RETURNING id`)[0]
+  const nudge = yield* effect(miniNudgeAdd, { ...holds, exercise: ask.exercise, amount: ask.amount, sentAt: time })
 
   if (!nudge) {
     yield* replace(claim, null)
@@ -1283,13 +1161,13 @@ const nudgeUser = Effect.fn("minis.nudgeUser")(function* (userId: string, time: 
     { ...message, url: `/minis?nudge=${nudge.id}`, tag: `mini-${nudge.id}` },
     time,
     time + minutesLeft * MINUTE,
-    holds,
+    (subscription) => effect(miniNudgeStillWanted, { ...subscription, ...holds }),
   )
 
   if (delivery.sent === 0) {
     // It reached no one: forget it, so it neither counts toward the gap nor waits to be answered.
     // Stopped by the last check, the day is planned again; turned away by the push service, it is tried again soon.
-    yield* sql`DELETE FROM mini_nudges WHERE id = ${nudge.id}`
+    yield* effect(miniNudgeDelete, { id: nudge.id })
     yield* replace(claim, delivery.cancelled > 0 ? null : time + FAILED_RETRY_MS)
 
     return false

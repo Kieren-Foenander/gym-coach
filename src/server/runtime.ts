@@ -1,9 +1,9 @@
 import { env } from "cloudflare:workers"
 import { D1Client } from "@effect/sql-d1"
-import { Layer, ManagedRuntime, Option, String as Str } from "effect"
+import { Layer, ManagedRuntime, Option } from "effect"
 import type { BraintrustSettings } from "./braintrust"
 
-export const DbLive = D1Client.layer({ db: env.DB, transformResultNames: Str.snakeToCamel }).pipe(Layer.orDie)
+export const DbLive = D1Client.layer({ db: env.DB }).pipe(Layer.orDie)
 
 /** One runtime per isolate. Bindings come from `cloudflare:workers`, so nothing here waits on a request. */
 export const runtime = ManagedRuntime.make(DbLive)
