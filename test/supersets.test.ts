@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { SetType } from "~/domain/sets"
-import { describeSuperset, movedInDay, restAfterLogging, supersetsFromLinks, tidySupersets, withLink } from "~/domain/supersets"
+import { describeSuperset, movedInDay, restAfterLogging, supersetsFromLinks, tidySupersets, trackTaps, withLink } from "~/domain/supersets"
 import { estimateMinutes } from "~/format"
 
 describe("superset numbers", () => {
@@ -80,5 +80,38 @@ describe("what a superset shows", () => {
 
     expect(estimateMinutes([alone, alone])).toBe(30)
     expect(estimateMinutes([{ ...alone, superset: 1 }, { ...alone, superset: 1 }])).toBe(15)
+  })
+})
+
+describe("sets tapped before earlier ones are saved", () => {
+  const pair = (bench: number, row: number) => [
+    { name: "Bench Press", superset: 1, planned: 3, logged: bench, restSeconds: 90 },
+    { name: "Barbell Row", superset: 1, planned: 3, logged: row, restSeconds: 60 },
+  ]
+
+  it("rests after the round when both were tapped with neither saved, whichever is saved first", () => {
+    const inOrder = trackTaps()
+    const [bench, row] = [inOrder(pair(0, 0), 0, "working"), inOrder(pair(0, 0), 1, "working")]
+
+    expect([bench.saved(), row.saved()]).toEqual([0, 90])
+
+    const outOfOrder = trackTaps()
+    const [slow, fast] = [outOfOrder(pair(0, 0), 0, "working"), outOfOrder(pair(0, 0), 1, "working")]
+
+    // The slow one says nothing: ending the rest would be wrong by now.
+    expect([fast.saved(), slow.saved()]).toEqual([90, null])
+  })
+
+  it("does not count a set twice once the workout shows it, and forgets one that was not saved", () => {
+    const tapped = trackTaps()
+
+    tapped(pair(0, 0), 0, "working")
+    // Read again with the bench set in it, before its request is over.
+    expect(tapped(pair(1, 0), 1, "working").saved()).toBe(90)
+
+    const failing = trackTaps()
+
+    failing(pair(0, 0), 0, "working").settled()
+    expect(failing(pair(0, 0), 1, "working").saved()).toBe(0)
   })
 })

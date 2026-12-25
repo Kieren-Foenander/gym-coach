@@ -203,6 +203,10 @@ export const testIds = {
     logSet: "workout.log-set",
     /** What kind of set is being logged or changed, keyed by the type; picked or not in `data-state`. */
     setType: keyed<SetType>("workout.set-type"),
+    /** Opens the warm-up guide from an exercise's card. */
+    openLoadingGuide: "workout.open-loading-guide",
+    /** The warm-up guide. `data-value` is the weight it builds up to. */
+    loadingGuide: "workout.loading-guide",
     /** A logged set inside an exercise's card, keyed by its place among them, warm-ups included. Its `data-state` is its type. */
     set: keyed<number>("workout.set"),
     /** Inside a logged set: change its weight, reps or note. */
@@ -264,6 +268,10 @@ export const testIds = {
     search: "exercise-picker.search",
     /** An exercise to pick, keyed by the exercise. */
     option: (name: string) => `exercise-picker.option:${slugFor(name)}`,
+  },
+  sheet: {
+    /** The cross at the top of a sheet, on the web. */
+    close: "sheet.close",
   },
   stepper: {
     input: "stepper.input",

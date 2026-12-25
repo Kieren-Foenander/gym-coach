@@ -13,6 +13,8 @@ export interface SetDraft {
   readonly distance: string
   readonly effort: number | null
   readonly note: string
+  /** The working weight the form held before it was turned to a warm-up or a drop set, to go back to. */
+  readonly workingWeight?: string | undefined
 }
 
 interface DoneSet {
@@ -69,8 +71,15 @@ export const draftAfterLogging = (draft: SetDraft, exercise: DraftExercise): Set
     ? nextSetDraft(exercise, "working")
     : { ...draft, type: nextSetType(draft.type), effort: null, note: "" }
 
+/** The working weight while the form is open: the one in it, or behind it when it holds a warm-up or a drop set. */
+export const workingWeight = (draft: SetDraft, exercise: DraftExercise): string =>
+  countsTowardPlan(draft) ? draft.weight : (draft.workingWeight ?? nextSetDraft(exercise, "working").weight)
+
 /** The form for a new set with another type picked. Leaving the warm-ups brings the working weight back. */
-export const draftWithType = (draft: SetDraft, type: SetType, exercise: DraftExercise): SetDraft =>
-  draft.type === "warmup" && type !== "warmup"
-    ? { ...nextSetDraft(exercise, type), effort: draft.effort, note: draft.note }
-    : { ...draft, type }
+export const draftWithType = (draft: SetDraft, type: SetType, exercise: DraftExercise): SetDraft => {
+  const working = workingWeight(draft, exercise)
+
+  return draft.type === "warmup" && type !== "warmup"
+    ? { ...nextSetDraft(exercise, type), weight: working, workingWeight: working, effort: draft.effort, note: draft.note }
+    : { ...draft, type, workingWeight: working }
+}
