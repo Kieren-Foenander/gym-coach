@@ -128,7 +128,7 @@ describe("goals", () => {
 
   it("lets a goal whose date has passed have a new target or date", async () => {
     const passed = shiftDay(DAY, 14)
-    const { id } = await me.call("createGoal", { day: DAY, goal: { metric: "weight", target: 80, targetDay: passed } })
+    const { id } = await me.call("createGoal", { day: DAY, goal: { metric: "weight", direction: "down", target: 80, targetDay: passed } })
 
     goTo(20)
     const day = shiftDay(DAY, 20)
@@ -151,7 +151,7 @@ describe("goals", () => {
     await expect(me.call("createGoal", { day: DAY, goal: { metric: "weight", target: 80, targetDay: DAY } })).rejects.toThrow("after today")
     await expect(me.call("createGoal", { day: "2025-01-01", goal: { metric: "weight", target: 80, targetDay } })).rejects.toThrow("not today")
 
-    for (const target of [80, 81, 82, 83, 84]) await create({ metric: "weight", target })
+    for (const target of [80, 81, 82, 83, 84]) await create({ metric: "weight", direction: "down", target })
 
     await expect(create({ metric: "weight", target: 85 })).rejects.toThrow("5 goals")
   })
@@ -188,5 +188,98 @@ describe("goals", () => {
     expect(await mcp("update_goal", { goalId: id, today: shiftDay(DAY, 50), target: 90 })).toHaveProperty("error")
     expect(await mcp("delete_goal", { goalId: id })).toEqual({ removed: true })
     expect(await me.call("getGoals", {})).toEqual([])
+  })
+
+  it("counts the sets of the workout it was set in from then on as progress", async () => {
+    const workoutId = await me.call("startOpenWorkout", {})
+
+    await me.call("addWorkoutExercise", { workoutId, exercise: "Squat" })
+    const { exerciseId } = (await me.call("getWorkout", { workoutId })).exercises[0]!
+
+    await me.call("addWorkoutExercise", { workoutId, exercise: "Outdoor Run" })
+    const run = (await me.call("getWorkout", { workoutId })).exercises[1]!
+
+    await me.call("logSet", { workoutId, exerciseId, set: { weight: 100, reps: 5 } })
+    await me.call("logSet", { workoutId, exerciseId: run.exerciseId, set: { weight: 0, reps: 0, durationSeconds: 1800, distance: 5 } })
+
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+    await create({ metric: "topSet", exercise: "Squat", target: 140 })
+    await create({ metric: "cardioTime", exercise: "Outdoor Run", distance: 5, target: 1500 })
+
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+    await me.call("logSet", { workoutId, exerciseId, set: { weight: 110, reps: 5 } })
+    // A set no rep of was done says nothing about what can be lifted.
+    await me.call("logSet", { workoutId, exerciseId, set: { weight: 130, reps: 0 } })
+    await me.call("logSet", { workoutId, exerciseId: run.exerciseId, set: { weight: 0, reps: 0, durationSeconds: 1700, distance: 5 } })
+    await me.call("finishWorkout", { workoutId })
+
+    expect(await me.call("getGoals", {})).toMatchObject([
+      { metric: "topSet", start: { value: 100 }, current: { value: 110 } },
+      { metric: "cardioTime", start: { value: 1800 }, current: { value: 1700 } },
+    ])
+  })
+
+  it("is not reached by a first weigh-in on the wrong side of the target", async () => {
+    // Nothing logged in the 90 days before: only the goal itself can say which way it goes.
+    await me.call("createGoal", { day: DAY, goal: { metric: "weight", direction: "up", target: 80, targetDay } })
+    goTo(3)
+    await me.call("logMeasurement", { kind: "weight", value: 75 })
+    expect(goalPace(await onlyGoal(), shiftDay(DAY, 3)).state).toBe("onPace")
+    goTo(5)
+    await me.call("logMeasurement", { kind: "weight", value: 81 })
+    expect(goalPace(await onlyGoal(), shiftDay(DAY, 5)).state).toBe("reached")
+  })
+
+  it("is reached when the first weigh-in is already past the target", async () => {
+    await me.call("createGoal", { day: DAY, goal: { metric: "weight", direction: "down", target: 80, targetDay } })
+    goTo(3)
+    await me.call("logMeasurement", { kind: "weight", value: 79 })
+    expect(goalPace(await onlyGoal(), shiftDay(DAY, 3)).state).toBe("reached")
+
+    // Gaining it back is off the goal again.
+    goTo(20)
+    await me.call("logMeasurement", { kind: "weight", value: 83 })
+    expect(goalPace(await onlyGoal(), shiftDay(DAY, 20))).toMatchObject({ state: "behind", done: 0, expected: 80 })
+  })
+
+  it("asks which way a measurement should go when nothing logged tells", async () => {
+    await expect(create({ metric: "waist", target: 80 })).rejects.toThrow("up or down")
+    await me.call("logMeasurement", { kind: "waist", value: 90 })
+    goTo(1)
+    expect(await me.call("createGoal", { day: shiftDay(DAY, 1), goal: { metric: "waist", target: 80, targetDay } })).toMatchObject({ direction: "down" })
+    await expect(create({ metric: "waist", direction: "up", target: 80 })).rejects.toThrow("already at 90 cm")
+  })
+
+  it("does not call a target reached when it was moved back past where the person is", async () => {
+    await me.call("logMeasurement", { kind: "weight", value: 90 })
+    goTo(1)
+    const { id } = await create({ metric: "weight", target: 80 })
+
+    goTo(30)
+    await me.call("logMeasurement", { kind: "weight", value: 70 })
+    goTo(31)
+    const day = shiftDay(DAY, 31)
+
+    // 70 is already below 75, so this has to mean going back up, which has to be said.
+    await expect(me.call("updateGoal", { goalId: id, day, changes: { target: 75 } })).rejects.toThrow("already at 70 kg")
+    expect(await onlyGoal()).toMatchObject({ target: 80, direction: "down" })
+
+    // Turned around, it starts again from here.
+    await me.call("updateGoal", { goalId: id, day, changes: { target: 75, direction: "up" } })
+    expect(await onlyGoal()).toMatchObject({ target: 75, direction: "up", startDay: day, start: { value: 70 }, current: { value: 70 } })
+    expect(goalPace(await onlyGoal(), day)).toMatchObject({ state: "onPace", done: 0, expected: 70 })
+  })
+
+  it("judges the coach's overview on the user's own day", async () => {
+    await me.call("logMeasurement", { kind: "weight", value: 90 })
+    goTo(1)
+    await me.call("createGoal", { day: shiftDay(DAY, 1), goal: { metric: "weight", target: 80, targetDay: shiftDay(DAY, 21) } })
+
+    // 22:00 UTC, the morning of the next day in Brisbane.
+    vi.setSystemTime(new Date(`${shiftDay(DAY, 3)}T22:00:00Z`))
+    const mcp = await mcpFor(server, me.email)
+
+    expect(await mcp("get_overview")).toMatchObject({ goals: [{ status: "on-pace", daysLeft: 18 }] })
+    expect(await mcp("get_overview", { today: shiftDay(DAY, 4) })).toMatchObject({ goals: [{ status: "behind", daysLeft: 17 }] })
   })
 })

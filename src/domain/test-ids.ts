@@ -1,5 +1,5 @@
 import { slugFor } from "./catalog"
-import type { GoalMetric } from "./goals"
+import type { GoalDirection, GoalMetric } from "./goals"
 import type { MiniUnit } from "./minis"
 import type { SetType } from "./sets"
 import type { SettingsPage } from "./settings"
@@ -104,6 +104,8 @@ export const testIds = {
     add: "goals.add",
     /** What a new goal is about; picked or not in `data-state`. */
     metric: (metric: GoalMetric) => `goals.metric:${slugFor(metric)}`,
+    /** Which way a measurement should go; picked or not in `data-state`. */
+    direction: (direction: GoalDirection) => `goals.direction:${direction}` as const,
     distance: "goals.distance",
     target: "goals.target",
     targetDay: "goals.target-day",

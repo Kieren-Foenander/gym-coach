@@ -24,6 +24,7 @@ const reading = (value: number, days: number) => ({ value, date: at(days) })
 const goal = (changes: Partial<Goal> = {}): Goal => ({
   id: 1,
   metric: "oneRepMax",
+  direction: "up",
   exerciseName: "Squat",
   distance: null,
   target: 140,
@@ -83,8 +84,8 @@ describe("goalPace", () => {
   })
 
   it("works for a value that has to come down", () => {
-    const run = { metric: "cardioTime", distance: 5, start: reading(1800, -1), target: 1500 } as const
-    const cut = { metric: "weight", exerciseName: null, start: reading(90, -1), target: 80 } as const
+    const run = { metric: "cardioTime", direction: "down", distance: 5, start: reading(1800, -1), target: 1500 } as const
+    const cut = { metric: "weight", direction: "down", exerciseName: null, start: reading(90, -1), target: 80 } as const
 
     expect(stateAt({ ...run, current: reading(1650, 50) }, 50)).toBe("onPace")
     expect(stateAt({ ...run, current: reading(1750, 50) }, 50)).toBe("behind")
@@ -95,10 +96,17 @@ describe("goalPace", () => {
   })
 
   it("lets bodyweight go up as well", () => {
-    const bulk = { metric: "weight", exerciseName: null, start: reading(70, -1), target: 75 } as const
+    const bulk = { metric: "weight", direction: "up", exerciseName: null, start: reading(70, -1), target: 75 } as const
 
     expect(stateAt({ ...bulk, current: reading(72.5, 50) }, 50)).toBe("onPace")
     expect(stateAt({ ...bulk, current: reading(75, 50) }, 50)).toBe("reached")
+  })
+
+  it("keeps the way it goes when it starts past the target, and never calls it done on the way back", () => {
+    const passed = { metric: "weight", direction: "down", exerciseName: null, target: 80, start: reading(79, 3) } as const
+
+    expect(stateAt({ ...passed, current: reading(79, 3) }, 5)).toBe("reached")
+    expect(goalPace(goal({ ...passed, current: reading(84, 50) }), shiftDay(START, 50))).toMatchObject({ state: "behind", done: 0, expected: 80 })
   })
 
   it("draws the line from the first reading when that came after the goal was set", () => {
@@ -136,7 +144,7 @@ describe("the words for a goal", () => {
     expect(describeAt(goal(), 50)).toBe("Behind · 120 kg expected by now · 7 weeks left")
     expect(describeAt(goal(), 0)).toBe("On pace · 14 weeks left")
     expect(describeAt(goal({ current: reading(139, 90) }), 99)).toBe("On pace · 1 day left")
-    expect(describeAt(goal({ metric: "cardioTime", distance: 5, start: reading(1800, 0), current: reading(1800, 0), target: 1500 }), 50)).toBe(
+    expect(describeAt(goal({ metric: "cardioTime", direction: "down", distance: 5, start: reading(1800, 0), current: reading(1800, 0), target: 1500 }), 50)).toBe(
       "Behind · 27:30 expected by now · 7 weeks left",
     )
   })
@@ -158,8 +166,8 @@ describe("the goal form", () => {
     expect(readGoalForm({ ...form, metric: "cardioTime", exercise: "Outdoor Run", distance: "10", target: "50:00" }, START)).toEqual({
       goal: { metric: "cardioTime", exercise: "Outdoor Run", distance: 10, target: 3000, targetDay: shiftDay(START, 84) },
     })
-    expect(readGoalForm({ ...form, metric: "waist", target: "80" }, START)).toEqual({
-      goal: { metric: "waist", target: 80, targetDay: shiftDay(START, 84) },
+    expect(readGoalForm({ ...form, metric: "waist", direction: "down", target: "80" }, START)).toEqual({
+      goal: { metric: "waist", direction: "down", target: 80, targetDay: shiftDay(START, 84) },
     })
   })
 
@@ -172,6 +180,7 @@ describe("the goal form", () => {
       { target: "" },
       { targetDay: START },
       { targetDay: "2026-02-30" },
+      { metric: "waist", target: "80" },
       { metric: "cardioTime", target: "x" },
       { metric: "cardioTime", target: "25", distance: "" },
     ]

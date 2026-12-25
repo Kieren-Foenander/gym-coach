@@ -8,6 +8,8 @@ import {
   describePace,
   emptyGoalForm,
   formatGoalValue,
+  GOAL_DIRECTION_LABELS,
+  GOAL_DIRECTIONS,
   GOAL_METRIC_LABELS,
   GOAL_METRICS,
   GOAL_STATES,
@@ -131,7 +133,7 @@ export function GoalForm({ goal, today, unit, onDone }: GoalFormProps) {
 
   // An exercise picked for a weight does not carry over to a cardio time, or the other way.
   const pickMetric = (metric: GoalMetric) =>
-    change({ metric, target: "", exercise: isExerciseMetric(metric) && form.exercise !== "" && metricSuits(metric, form.exercise) ? form.exercise : "" })
+    change({ metric, direction: null, target: "", exercise: isExerciseMetric(metric) && form.exercise !== "" && metricSuits(metric, form.exercise) ? form.exercise : "" })
 
   const pickExercise = (exercise: string) => {
     if (metricSuits(form.metric, exercise)) {
@@ -154,7 +156,7 @@ export function GoalForm({ goal, today, unit, onDone }: GoalFormProps) {
     setProblem(null)
 
     void act(async () => {
-      if (goal) await updateGoal({ data: { goalId: goal.id, day: today, changes: { target: read.goal.target, targetDay: read.goal.targetDay } } })
+      if (goal) await updateGoal({ data: { goalId: goal.id, day: today, changes: { target: read.goal.target, targetDay: read.goal.targetDay, direction: read.goal.direction } } })
       else await createGoal({ data: { day: today, goal: read.goal } })
 
       onDone()
@@ -211,6 +213,23 @@ export function GoalForm({ goal, today, unit, onDone }: GoalFormProps) {
               <TextInput inputMode="decimal" value={form.distance} data-testid={testIds.goals.distance} onChange={(event) => change({ distance: event.target.value })} />
             </Field>
           ) : null}
+          {needsExercise ? null : (
+            <div className="flex gap-2" role="group" aria-label="Which way it should go">
+              {GOAL_DIRECTIONS.map((direction) => (
+                <button
+                  key={direction}
+                  type="button"
+                  aria-pressed={form.direction === direction}
+                  data-testid={testIds.goals.direction(direction)}
+                  data-state={form.direction === direction ? CHOICE_STATES.selected : CHOICE_STATES.unselected}
+                  className={`min-h-11 flex-1 rounded-full px-4 font-semibold transition-colors ${form.direction === direction ? "bg-accent text-accent-ink" : "bg-raised text-muted"}`}
+                  onClick={() => change({ direction })}
+                >
+                  {GOAL_DIRECTION_LABELS[direction]}
+                </button>
+              ))}
+            </div>
+          )}
           <Field label={targetLabel(form.metric, unit)}>
             <TextInput
               inputMode={form.metric === "cardioTime" ? "text" : "decimal"}

@@ -1,6 +1,7 @@
 import { describe } from "@e2e-dev/web"
 import { Schema } from "effect"
 import { GOAL_STATES } from "../../src/domain/goals"
+import { CHOICE_STATES } from "../../src/domain/test-ids"
 import { callsAs, expect, test, testIds } from "./support"
 
 /** Goals: setting one, seeing it on Today, reaching it, and moving the target. */
@@ -16,6 +17,7 @@ describe("goals", { requires: ["browser"] }, () => {
     await screen.getByTestId(testIds.today.goalCard).tap()
     await screen.getByTestId(testIds.goals.add).tap()
     await screen.getByTestId(testIds.goals.metric("weight")).tap()
+    await screen.getByTestId(testIds.goals.direction("down")).tap()
     await screen.getByTestId(testIds.goals.target).fill("80")
     await screen.getByTestId(testIds.goals.weeks(8)).tap()
     await screen.getByTestId(testIds.goals.save).tap()
@@ -34,6 +36,7 @@ describe("goals", { requires: ["browser"] }, () => {
 
     await screen.getByTestId(testIds.today.goalCard).tap()
     await screen.getByTestId(testIds.goals.edit(id)).tap()
+    await expect(screen.getByTestId(testIds.goals.direction("down"))).toHaveAttribute("data-state", CHOICE_STATES.selected)
     await screen.getByTestId(testIds.goals.target).fill("75")
     await screen.getByTestId(testIds.goals.save).tap()
     await expect(goal).toHaveAttribute("data-state", GOAL_STATES.onPace)

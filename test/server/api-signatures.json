@@ -40,6 +40,11 @@
           }
         }
       },
+      "direction": {
+        "kinds": [
+          "string"
+        ]
+      },
       "distance": {
         "kinds": [
           "null",
@@ -327,6 +332,11 @@
               ]
             }
           }
+        },
+        "direction": {
+          "kinds": [
+            "string"
+          ]
         },
         "distance": {
           "kinds": [
@@ -2274,6 +2284,11 @@
             ]
           }
         }
+      },
+      "direction": {
+        "kinds": [
+          "string"
+        ]
       },
       "distance": {
         "kinds": [

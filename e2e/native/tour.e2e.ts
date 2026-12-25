@@ -86,6 +86,7 @@ describe("a tour of the main screens", { serial: true, requires: ["device"] }, (
     await screen.getByTestId(testIds.today.goalCard).tap()
     await screen.getByTestId(testIds.goals.add).tap()
     await screen.getByTestId(testIds.goals.metric("bodyFat")).tap()
+    await screen.getByTestId(testIds.goals.direction("down")).tap()
     await screen.getByTestId(testIds.goals.target).fill("12")
     await device.dismissKeyboard()
     await screen.getByTestId(testIds.goals.weeks(8)).tap()
