@@ -8,7 +8,7 @@ const template = PLAN_TEMPLATES[0]!
 const firstExercise = template.plan.days[0]!.exercises[0]!.exercise
 const secondExercise = template.plan.days[0]!.exercises[1]!.exercise
 
-describe("a workout", { requires: ["browser"] }, () => {
+describe("a workout", { platforms: ["web"] }, () => {
   test("starts a plan, logs a set, finishes, and the day counts toward the streak", { tags: ["smoke"] }, async ({ screen }) => {
     await screen.getByTestId(testIds.nav.tab("plan")).tap()
     await screen.getByTestId(testIds.plan.template(template.id)).tap()

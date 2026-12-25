@@ -8,7 +8,7 @@ import { callsAs, expect, test, testIds } from "./support"
 
 const Goals = Schema.NonEmptyArray(Schema.Struct({ id: Schema.Number }))
 
-describe("goals", { requires: ["browser"] }, () => {
+describe("goals", { platforms: ["web"] }, () => {
   test("sets a bodyweight goal, shows it on Today, reaches it, and moves the target", { tags: ["smoke"] }, async ({ app, screen, person }) => {
     const call = await callsAs(app.baseUrl, person)
 

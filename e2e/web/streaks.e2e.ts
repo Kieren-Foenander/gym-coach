@@ -27,7 +27,7 @@ const logWalk = async (screen: Screen) => {
   await screen.getByTestId(testIds.workout.done).tap()
 }
 
-describe("streak goals", { requires: ["browser"] }, () => {
+describe("streak goals", { platforms: ["web"] }, () => {
   test("a walk is ringed under a training goal, and counts once walking is the goal", { tags: ["smoke"] }, async ({ screen }) => {
     const today = Date.now()
 

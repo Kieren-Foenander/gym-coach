@@ -11,7 +11,7 @@ import { callsAs, expect, seededTest, seedHistory, signedOutTest, testIds } from
 
 const TOLERANCE = { maxDiffPixelRatio: 0.01 }
 
-describe("how the screens look", { requires: ["browser"], skip: process.env.CI ? undefined : "screenshots are compared in CI only" }, () => {
+describe("how the screens look", { platforms: ["web"], skip: process.env.CI ? undefined : "screenshots are compared in CI only" }, () => {
   signedOutTest("the sign-in screen", async ({ app, screen }) => {
     await app.open("/login")
     await expect(screen.getByTestId(testIds.login.submit)).toBeEnabled()
