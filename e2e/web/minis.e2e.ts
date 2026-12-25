@@ -23,7 +23,7 @@ const setUpPushUps = async (screen: Screen, daily: string) => {
   await expect(screen.getByTestId(testIds.minis.save)).toHaveAttribute("data-state", SAVE_STATES.saved)
 }
 
-describe("mini workouts", { requires: ["browser"] }, () => {
+describe("mini workouts", { platforms: ["web"] }, () => {
   test("logs sets toward a daily target, shows them on Today, and takes one back", { tags: ["smoke"] }, async ({ screen }) => {
     await setUpPushUps(screen, "100")
 

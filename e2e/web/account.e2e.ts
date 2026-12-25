@@ -2,7 +2,7 @@ import { describe } from "@e2e-dev/web"
 import { SAVE_STATES } from "../../src/domain/test-ids"
 import { expect, signIn, test, testIds } from "./support"
 
-describe("the account", { requires: ["browser"] }, () => {
+describe("the account", { platforms: ["web"] }, () => {
   test("signs in, and signs out from Settings", { tags: ["smoke"] }, async ({ app, screen, person }) => {
     await screen.getByTestId(testIds.nav.tab("settings")).tap()
     await screen.getByTestId(testIds.settings.signOut).tap()

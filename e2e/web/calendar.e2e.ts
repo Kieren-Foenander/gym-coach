@@ -8,7 +8,7 @@ const last = seedHistory.workouts.at(-1)!
 const lastDay = Date.parse(last.startedAt)
 const dayAfter = lastDay + 86_400_000
 
-describe("the calendar", { requires: ["browser"] }, () => {
+describe("the calendar", { platforms: ["web"] }, () => {
   test("pages back to the seed history and opens a day that counts", async ({ screen }) => {
     await screen.getByTestId(testIds.today.weekCard).tap()
     await showMonth(screen, dayKey(lastDay).slice(0, 7))
