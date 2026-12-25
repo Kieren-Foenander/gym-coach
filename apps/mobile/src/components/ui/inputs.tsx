@@ -169,12 +169,15 @@ interface ChipProps {
   readonly label: string
   readonly selected: boolean
   readonly onPress: () => void
+  /** From src/domain/test-ids.ts. */
+  readonly testID?: string
 }
 
 /** One choice in a row of filters. */
-export function Chip({ label, selected, onPress }: ChipProps) {
+export function Chip({ label, selected, onPress, testID }: ChipProps) {
   return (
     <Pressable
+      testID={testID}
       accessibilityRole="button"
       accessibilityState={{ selected }}
       onPress={onPress}

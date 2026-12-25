@@ -41,6 +41,9 @@ const makePerson = async (baseUrl: string): Promise<Person> => {
   return { email, password: PASSWORD }
 }
 
+/** Any call's answer. A test that reads it decodes the value. */
+const Answered = Schema.Struct({ ok: Schema.Literal(true), value: Schema.Json })
+
 const SignedIn = Schema.Struct({ token: Schema.String })
 
 /**
@@ -56,7 +59,7 @@ export const callsAs = async (baseUrl: string, person: Person) => {
 
   const { token } = Schema.decodeUnknownSync(Schema.Struct({ ok: Schema.Literal(true), value: SignedIn }))(await signIn.json()).value
 
-  return async <K extends CallName>(name: K, input: CallInput<K>): Promise<void> => {
+  return async <K extends CallName>(name: K, input: CallInput<K>): Promise<Schema.Json> => {
     const response = await fetch(new URL(`/api/v1/call/${name}`, baseUrl), {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
@@ -64,6 +67,8 @@ export const callsAs = async (baseUrl: string, person: Person) => {
     })
 
     expect(response.status, `${name}: ${await response.clone().text()}`).toBe(200)
+
+    return Schema.decodeUnknownSync(Answered)(await response.json()).value
   }
 }
 

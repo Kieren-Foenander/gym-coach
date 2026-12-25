@@ -3,19 +3,10 @@ import { TrendChart } from "~/components/chart"
 import { CloseIcon } from "~/components/icons"
 import { Button, Card, ErrorNote, parseNumber, SectionTitle, Stat, TextInput, useAction } from "~/components/ui"
 import { MEASUREMENT_KINDS, measurementUnit, type MeasurementKind, type Unit } from "~/domain/schema"
+import { MEASUREMENT_LABELS } from "~/domain/units"
 import { formatDay, formatWeight } from "~/format"
 import { deleteMeasurement, logMeasurement } from "~/functions/api"
 import type { Measurement } from "~/server/repo"
-
-const LABELS: Record<MeasurementKind, string> = {
-  weight: "Bodyweight",
-  bodyFat: "Body fat",
-  waist: "Waist",
-  chest: "Chest",
-  hips: "Hips",
-  arm: "Arm",
-  thigh: "Thigh",
-}
 
 interface BodyLogProps {
   /** Newest first. */
@@ -68,7 +59,7 @@ export function BodyLog({ measurements, unit }: BodyLogProps) {
             }`}
             onClick={() => setKind(option)}
           >
-            {LABELS[option]}
+            {MEASUREMENT_LABELS[option]}
           </button>
         ))}
       </div>
@@ -76,7 +67,7 @@ export function BodyLog({ measurements, unit }: BodyLogProps) {
       <form onSubmit={submit} className="flex items-end gap-2 pt-4">
         <label className="min-w-0 flex-1">
           <span className="mb-1.5 block text-sm text-muted">
-            {LABELS[kind]} today ({kindUnit})
+            {MEASUREMENT_LABELS[kind]} today ({kindUnit})
           </span>
           <TextInput
             inputMode="decimal"
@@ -107,7 +98,7 @@ export function BodyLog({ measurements, unit }: BodyLogProps) {
           <SectionTitle>Trend</SectionTitle>
           <Card>
             <TrendChart
-              label={LABELS[kind]}
+              label={MEASUREMENT_LABELS[kind]}
               unit={kindUnit}
               points={entries.toReversed().map((entry) => ({ id: entry.id, date: entry.measuredAt, value: entry.value }))}
             />
@@ -140,7 +131,7 @@ export function BodyLog({ measurements, unit }: BodyLogProps) {
         </>
       ) : (
         <p className="mt-4 rounded-3xl border border-dashed border-line px-4 py-10 text-center text-muted">
-          Nothing logged for {LABELS[kind].toLowerCase()} yet.
+          Nothing logged for {MEASUREMENT_LABELS[kind].toLowerCase()} yet.
         </p>
       )}
     </div>

@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { HEALTH_BODY_KINDS, HEALTH_IMPORT_LIMITS, HEALTH_METRICS, HEALTH_VALUE_LIMITS } from "./health"
 import { isDay } from "./days"
+import { GOAL_DIRECTIONS, GOAL_METRICS, MAX_GOAL_TARGET } from "./goals"
 import { exerciseKey, isPushEndpoint, isTimeZone, MINI_LIMITS, MINI_UNITS } from "./minis"
 import { FOOD_LIMITS, TARGET_LIMITS } from "./nutrition"
 import { SET_TYPES } from "./sets"
@@ -216,6 +217,44 @@ export const HealthImport = Schema.Struct({
 })
 
 export type HealthImport = typeof HealthImport.Type
+
+// ---------------------------------------------------------------- goals
+
+const GoalTarget = Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: MAX_GOAL_TARGET })).annotate({
+  description: "In the profile's weight unit for a lift or bodyweight, percent for bodyFat, cm (kg users) or inches (lb users) for a tape measurement, seconds for cardioTime.",
+})
+
+const GoalDay = describedDay("The day to reach it by, as YYYY-MM-DD. After today.")
+
+const GoalDirection = Schema.Literals(GOAL_DIRECTIONS).annotate({
+  description:
+    "For a body measurement only: whether it should go up or down to the target. Without it, a new goal goes toward the target from the latest measurement, so it is needed when none was logged in the last 90 days.",
+})
+
+/** A goal with a target and a date. src/domain/goals.ts says how each metric is read from the log. */
+export const GoalInput = Schema.Struct({
+  metric: Schema.Literals(GOAL_METRICS).annotate({
+    description:
+      "oneRepMax: best estimated one-rep max on an exercise. topSet: heaviest weight on an exercise. cardioTime: fastest time over a distance on a cardio exercise. The rest are body measurements, where weight is bodyweight.",
+  }),
+  direction: Schema.optional(GoalDirection),
+  exercise: Schema.optional(Name),
+  distance: Schema.optional(
+    Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 1000 })).annotate({ description: "For cardioTime only: km for kg users, miles for lb users." }),
+  ),
+  target: GoalTarget,
+  targetDay: GoalDay,
+})
+
+export type GoalInput = typeof GoalInput.Type
+
+export const GoalPatch = Schema.Struct({
+  target: Schema.optional(GoalTarget),
+  targetDay: Schema.optional(GoalDay),
+  direction: Schema.optional(GoalDirection),
+})
+
+export type GoalPatch = typeof GoalPatch.Type
 
 // ---------------------------------------------------------------- mini workouts
 
