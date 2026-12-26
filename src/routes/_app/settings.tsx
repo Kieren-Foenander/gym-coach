@@ -93,12 +93,12 @@ function SettingsPage() {
       <SectionTitle>Credits</SectionTitle>
       <Card>
         <p className="text-sm text-muted">
-          The muscles in the exercise demonstrations come from{" "}
+          The bench press, squat and deadlift use an original 3D model. The other exercise demonstrations use muscle meshes from{" "}
           <a className="font-semibold text-accent" href="https://www.z-anatomy.com/" target="_blank" rel="noreferrer">
             Z-Anatomy
           </a>
-          , the libre 3D atlas of anatomy, which builds on BodyParts3D by the Database Center for Life Science. The
-          demonstration videos are shared under the same licence,{" "}
+          , the libre 3D atlas of anatomy, which builds on BodyParts3D by the Database Center for Life Science. Those
+          atlas-based videos are shared under the same licence,{" "}
           <a
             className="font-semibold text-accent"
             href="https://creativecommons.org/licenses/by-sa/4.0/"
