@@ -10,7 +10,7 @@
         "@fontsource/barlow-condensed": "^5.3.1",
         "@tanstack/react-router": "^1.171.0",
         "@tanstack/react-start": "^1.170.1",
-        "effect": "4.2.1",
+        "effect": "4.2.2",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "reylo": "0.13.0",
@@ -385,13 +385,13 @@
 
     "@reylosql/engine-darwin-x64": ["@reylosql/engine-darwin-x64@0.13.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-MRAYkAY6YTdzYfw0WvRL99ZpfiwBVCFMngPm6mfebi2OcTrdvCktTPfrLyc6I0idr1H2Q7RFop0kbfHtlBKrRQ=="],
 
-    "@reylosql/engine-linux-arm64": ["@reylosql/engine-linux-arm64@0.13.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-kFB9bUXZzA3QcpSQ24vrEqfWUqw+JzsfpFfn/y/uqax5OuSYpVP8R5rKO73bb/BBAanrp9yjwjSyIoQjYRz2Tw=="],
+    "@reylosql/engine-linux-arm64": ["@reylosql/engine-linux-arm64@0.13.0", "", { "os": "linux", "cpu": "arm64" }, "sha512-kFB9bUXZzA3QcpSQ24vrEqfWUqw+JzsfpFfn/y/uqax5OuSYpVP8R5rKO73bb/BBAanrp9yjwjSyIoQjYRz2Tw=="],
 
-    "@reylosql/engine-linux-arm64-musl": ["@reylosql/engine-linux-arm64-musl@0.13.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-Wi09nDezM2TCHc4x1dB5/782REZL14MAC+XgHti7FgPMlPH43N+TePCafvqIqdogukt/Cspu0LodULuOjdl4vw=="],
+    "@reylosql/engine-linux-arm64-musl": ["@reylosql/engine-linux-arm64-musl@0.13.0", "", { "os": "linux", "cpu": "arm64" }, "sha512-Wi09nDezM2TCHc4x1dB5/782REZL14MAC+XgHti7FgPMlPH43N+TePCafvqIqdogukt/Cspu0LodULuOjdl4vw=="],
 
-    "@reylosql/engine-linux-x64": ["@reylosql/engine-linux-x64@0.13.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-xpX2KWdBv3KEbKTxaq0G7V47fmpZZq5OCldMAi6qZTvXjK6kzE4W9xzA+rHjmTMD9MDROlrubb/MqiAYGE0vdg=="],
+    "@reylosql/engine-linux-x64": ["@reylosql/engine-linux-x64@0.13.0", "", { "os": "linux", "cpu": "x64" }, "sha512-xpX2KWdBv3KEbKTxaq0G7V47fmpZZq5OCldMAi6qZTvXjK6kzE4W9xzA+rHjmTMD9MDROlrubb/MqiAYGE0vdg=="],
 
-    "@reylosql/engine-linux-x64-musl": ["@reylosql/engine-linux-x64-musl@0.13.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-Y0saHN8OeWeVXHpUuHvDunCCAs9zKRKYIPqMeyJSrzWaxatFwo47WLj4RytyH3iVTx1wLqslECos1IT161oLQw=="],
+    "@reylosql/engine-linux-x64-musl": ["@reylosql/engine-linux-x64-musl@0.13.0", "", { "os": "linux", "cpu": "x64" }, "sha512-Y0saHN8OeWeVXHpUuHvDunCCAs9zKRKYIPqMeyJSrzWaxatFwo47WLj4RytyH3iVTx1wLqslECos1IT161oLQw=="],
 
     "@reylosql/engine-win32-arm64": ["@reylosql/engine-win32-arm64@0.13.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-67OIkL/jHDFBI14v2Q2tsU+czBjj+xy2Ig4aUhuX/vvLJhnADFOuR08fn4TPEaLsc2rcgL3vsEIUkUl/1n3qAQ=="],
 
@@ -635,7 +635,7 @@
 
     "e2e": ["e2e@0.26.1", "", { "dependencies": { "@ai-sdk/provider": "4.0.39", "@clack/prompts": "1.9.0", "@e2e-dev/core": "0.26.1", "@jridgewell/remapping": "2.3.5", "@modelcontextprotocol/server": "2.4.0", "@oxc-project/runtime": "0.161.0", "@vitest/expect": "5.1.2", "ajv": "8.20.0", "ajv-formats": "3.0.1", "commander": "15.1.0", "exsolve": "1.2.0", "get-tsconfig": "4.14.3", "oxc-parser": "0.161.0", "oxc-transform": "0.161.0", "picocolors": "1.1.1", "toml-eslint-parser": "1.0.3", "yaml": "2.9.1", "zod": "4.6.7" }, "peerDependencies": { "@ai-sdk/anthropic": "^4.0.0", "@ai-sdk/google": "^4.0.0", "@ai-sdk/openai": "^4.0.0", "@ai-sdk/openai-compatible": "^3.0.0", "@ai-sdk/xai": "^5.0.0", "ai": "^7.0.0" }, "optionalPeers": ["@ai-sdk/anthropic", "@ai-sdk/google", "@ai-sdk/openai", "@ai-sdk/openai-compatible", "@ai-sdk/xai", "ai"], "bin": { "e2e": "./dist/cli/bin.js" } }, "sha512-21ZF5V8FtZszcxm7AcoFUb/jsfU0m2ObXz3KPArboRCyeZlLm1fvJqlCv6weCviRLnagamTjO35Uv5BmfFjzWA=="],
 
-    "effect": ["effect@4.2.1", "", {}, "sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw=="],
+    "effect": ["effect@4.2.2", "", {}, "sha512-iYBilUlMJY+NaRfUTB9XmljxG4Dm/q7NDTo6CP5qocYvB91+3XzcFtJnVxKHqU09HZ509TxPtQegXad6Uqnrpg=="],
 
     "electron-to-chromium": ["electron-to-chromium@1.5.486", "", {}, "sha512-rpybw4Ac4ak/An6G1Me2+61xzwobowDGyuJe71QHHOVpkZv4fPVobsLl7WH6zHSKusAMpaHxGKTpOvpy7+r3dQ=="],
 
