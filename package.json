@@ -24,7 +24,7 @@
     "@fontsource/barlow-condensed": "^5.3.1",
     "@tanstack/react-router": "^1.171.0",
     "@tanstack/react-start": "^1.170.1",
-    "effect": "4.2.1",
+    "effect": "4.2.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "reylo": "0.13.0"
