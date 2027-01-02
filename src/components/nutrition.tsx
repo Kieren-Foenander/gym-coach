@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router"
 import { useState, type FormEvent } from "react"
 import { ChevronIcon, CloseIcon } from "~/components/icons"
-import { Button, Card, cardClass, ErrorNote, Field, SectionTitle, TextInput, useAction } from "~/components/ui"
+import { Button, Card, ErrorNote, Field, TextInput, useAction } from "~/components/ui"
 import {
   describeMacros,
   describeTarget,
@@ -19,6 +19,7 @@ import {
   type NutritionDay,
   type NutritionTargets,
 } from "~/domain/nutrition"
+import { FOOD_STATES, testIds } from "~/domain/test-ids"
 import { deleteFood, logFood, updateFood, updateProfile } from "~/functions/api"
 
 /** A bar filling up towards a target. Amber once it is past it. */
@@ -333,42 +334,57 @@ export function TargetsForm({ targets }: { readonly targets: NutritionTargets })
   )
 }
 
-interface NutritionCardProps {
+interface FoodTodayProps {
   /** Today's totals, or undefined before the device's day is known. */
   readonly day: NutritionDay | undefined
+  readonly entries: ReadonlyArray<FoodEntry>
   readonly targets: NutritionTargets
 }
 
-/** Today's calories and protein on the home screen, leading to the food log. */
-export function NutritionCard({ day, targets }: NutritionCardProps) {
-  return (
-    <>
-      <SectionTitle>Food</SectionTitle>
-      <Link to="/nutrition" className={`${cardClass} block active:bg-raised`}>
-        <div className="flex items-center justify-between gap-3">
-          <div className="grid min-w-0 flex-1 grid-cols-2 gap-3">
-            {(["calories", "protein"] as const).map((nutrient) => {
-              const value = day?.total[nutrient] ?? 0
-              const target = targets[nutrient]
+/** What is left to eat today, and what has been eaten, at the top of the home screen. It opens the food log. */
+export function FoodToday({ day, entries, targets }: FoodTodayProps) {
+  const eaten = day?.total.calories ?? 0
+  const target = targets.calories
+  const left = target === null ? null : Math.round(target - eaten)
+  const isOver = left !== null && left < 0
 
-              return (
-                <div key={nutrient} className="min-w-0">
-                  <p className="display tabular truncate text-3xl">
-                    {formatAmount(value)}
-                    <span className="pl-1 text-base text-muted">{NUTRIENT_INFO[nutrient].unit}</span>
-                  </p>
-                  <p className="truncate text-xs text-muted">
-                    {NUTRIENT_INFO[nutrient].label}
-                    {target === null ? " today" : ` of ${formatAmount(target)}`}
-                  </p>
-                  <TargetBar value={value} target={target} label={`${NUTRIENT_INFO[nutrient].label} against target`} />
-                </div>
-              )
-            })}
-          </div>
-          <ChevronIcon className="size-5 shrink-0 text-faint" />
-        </div>
-      </Link>
-    </>
+  return (
+    <Link
+      to="/nutrition"
+      className="block rounded-[2rem] border border-accent/25 bg-surface p-5 active:bg-raised"
+      data-testid={testIds.today.food}
+      data-state={left === null ? FOOD_STATES.noTarget : isOver ? FOOD_STATES.over : FOOD_STATES.left}
+      data-value={left ?? Math.round(eaten)}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <p className="eyebrow text-accent">{left === null ? "Eaten today" : isOver ? "Over today" : "Left today"}</p>
+        <ChevronIcon className="size-5 shrink-0 text-faint" />
+      </div>
+      <p className="display tabular pt-1 text-7xl">
+        {formatAmount(Math.abs(left ?? eaten))}
+        <span className="pl-2 text-xl text-muted">cal</span>
+      </p>
+      <p className="pt-1 text-sm text-muted">
+        {target === null ? "Set a daily target to see what’s left" : `${formatAmount(eaten)} eaten of ${formatAmount(target)}`}
+      </p>
+      <TargetBar value={eaten} target={target} label="Calories against target" />
+      {targets.protein === null ? null : (
+        <p className="tabular pt-3 text-sm text-muted">
+          Protein {formatAmount(day?.total.protein ?? 0)} of {formatAmount(targets.protein)} g
+        </p>
+      )}
+      {entries.length === 0 ? (
+        <p className="pt-4 text-sm text-faint">Nothing yet. Tell ChatGPT what you ate, or tap to write it in.</p>
+      ) : (
+        <ul className="mt-4 divide-y divide-white/5 border-t border-white/5">
+          {entries.map((entry) => (
+            <li key={entry.id} className="flex justify-between gap-3 py-2.5">
+              <span className="truncate">{entry.description}</span>
+              <span className="tabular shrink-0 text-muted">{formatAmount(entry.calories)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Link>
   )
 }
