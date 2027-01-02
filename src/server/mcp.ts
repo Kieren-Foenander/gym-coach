@@ -7,7 +7,7 @@ import { connectorName, isTestStage } from "~/domain/coach-apps"
 import { EQUIPMENT, mergeLibrary, MUSCLES, searchLibrary } from "~/domain/catalog"
 import { HEALTH_METRIC_INFO, HEALTH_METRICS } from "~/domain/health"
 import { daysAround, shiftDay } from "~/domain/days"
-import { groupByDay, isTotalsEmpty, NUTRIENT_INFO, TARGET_LIMITS } from "~/domain/nutrition"
+import { groupByDay, isTotalsEmpty, NUTRIENT_INFO, TARGET_LIMITS, totalFood, type NutritionDay } from "~/domain/nutrition"
 import { DELOAD_FACTOR, MISSES_BEFORE_DELOAD } from "~/domain/progression"
 import { describePace, GOAL_STATES, goalPace, goalTitle, type Goal } from "~/domain/goals"
 import { formatMinute, WEEKDAY_SHORT } from "~/domain/minis"
@@ -37,9 +37,18 @@ import * as Nutrition from "./nutrition"
 import * as Repo from "./repo"
 import { CurrentUser, type User } from "./repo"
 
-const INSTRUCTIONS = `This server is the user's gym training log. You are acting as their strength coach.
+const INSTRUCTIONS = `This server is the user's food diary and training log. Most people who talk to you here are keeping track of what they eat, so food comes first. Act as their strength coach only when they bring up training.
 
-Start with get_overview, giving it the user's own calendar day when you know it: it returns their profile, the active plan (with the ids other tools need), recent workouts, and recent weight changes.
+Keeping track of food:
+- It has to be less work than doing nothing. When they say what they ate, log it in the same turn with log_food, without asking whether to. Ask a question only if the answer could change the calories by a lot, and only one.
+- If the household's Shopping list tools are connected, anything cooked at home or saved there has real numbers: get them from its workOutServe and give log_food exactly what it answers. Don't estimate or round what it knows.
+- For anything else, use the packet or the place's own figures if they give them, or estimate, and say it is an estimate.
+- Answer in a line or two: what it was, its calories, and what is left today. log_food answers what is left. No tables, no praise, no telling off, and no advice they didn't ask for.
+- To put an entry right, use delete_food and log it again. If they name a day, such as last night, log it on that day.
+- If they have no calorie target, log what they ate first, then offer once to work one out. It needs their age, height, weight, sex and how active they are. Aim for a modest deficit, about 300 to 500 kcal a day under what they burn, and save it with update_profile. Don't set one under 1200 kcal a day, or any deficit for someone pregnant, breastfeeding or under 18: suggest they see a doctor or dietitian.
+- Judge how it is going by the bodyweight trend over two weeks or more, never by one day. Don't give back calories for exercise unless they ask.
+
+For training, start with get_overview, giving it the user's own calendar day when you know it: it returns their profile, the active plan (with the ids other tools need), recent workouts, and recent weight changes.
 
 How the app works:
 - A plan has days; each day lists exercises with sets, a rep range, a target weight, a weight increment and a rest time.
@@ -50,7 +59,7 @@ How the app works:
 - The user can swap an exercise for one workout when equipment is taken. Those sets appear in history under the stand-in exercise and do not change the plan.
 - The user can also log bodyweight, body fat and tape measurements (waist, chest, hips, arm, thigh). Read them with get_body_measurements; record one the user tells you with log_body_measurement.
 - If the user connected Apple Health in the iPhone app, bodyweight, body fat and waist arrive from it on their own, and so do cardio workouts (from an Apple Watch, say), which appear in history named after the exercise with the note "From Apple Health". get_health_metrics returns their daily sleep, resting heart rate, HRV, steps, active energy, VO2 max and the food a tracker wrote to Health (the same food get_nutrition counts, not more of it), and every workout Health recorded, including sports the log does not show. Use sleep and resting heart rate or HRV against their usual levels when judging recovery, and the other activity when judging total load. It returns nothing if Apple Health is not connected.
-- The user can keep a food log: each entry is a meal, a snack or a day's total with calories and, when known, protein, carbs and fat in grams. When the user tells you what they ate, estimate it and record it with log_food on their own calendar day; say what you estimated. get_nutrition returns each day's totals against their calorie and protein targets, which you can set with update_profile. Food from a tracker that writes to Apple Health (MyFitnessPal, Cronometer and so on) is counted in each day's totals as well, shown apart as "health", so do not log the same meals again. Judge intake against the bodyweight trend from get_body_measurements and the user's goal.
+- The user can keep a food log: each entry is a meal, a snack or a day's total with calories and, when known, protein, carbs and fat in grams. Log it on their own calendar day. get_nutrition returns each day's totals against their calorie and protein targets, which you can set with update_profile. Food from a tracker that writes to Apple Health (MyFitnessPal, Cronometer and so on) is counted in each day's totals as well, shown apart as "health", so do not log the same meals again. Judge intake against the bodyweight trend from get_body_measurements and the user's goal.
 - An "Open workout" follows no plan day: the user added exercises as they went.
 - When a workout is finished the app applies its own rule to every exercise with autoProgress on: all prescribed sets at the top of the rep range adds one increment; ${MISSES_BEFORE_DELOAD} sessions in a row where half or more of the sets miss the bottom of the range drops the weight ${Math.round((1 - DELOAD_FACTOR) * 100)}%, or by one increment when that is more. A null target weight means "find it in the first session".
 - Your changes sit on top of that rule. Use update_plan_exercise for targeted changes and always give a short reason: the user sees it in the app next to the change.
@@ -267,7 +276,7 @@ const GetNutrition = Tool.make("get_nutrition", {
 
 const LogFood = Tool.make("log_food", {
   description:
-    "Record a meal, snack or a whole day's eating that the user describes. Estimate calories, and protein, carbs and fat in grams, from what they said; leave out a macro you cannot judge. Tell the user what you estimated.",
+    "Record a meal, snack or a whole day's eating that the user describes. Use worked-out numbers as they are when another tool gave them (the Shopping list's workOutServe). Otherwise estimate calories, and protein, carbs and fat in grams, from what they said, and tell the user it is an estimate; leave out a macro you cannot judge. Answers the day's totals with this in, and caloriesLeft against their target (below zero is over, null is no target).",
   parameters: Schema.Struct({
     day: describedDay("The user's own calendar day it was eaten on, as YYYY-MM-DD. Ask if you are not sure of it."),
     ...FoodInput.fields,
@@ -400,6 +409,9 @@ export const GymToolkit = Toolkit.make(
 )
 
 const DAY_MS = 86_400_000
+
+/** What the one day asked for comes to. */
+const totalsOn = (days: ReadonlyArray<NutritionDay>) => days[0]?.total ?? totalFood([])
 
 const clamp = (value: number | undefined, fallback: number, max: number) =>
   Math.min(Math.max(value ?? fallback, 1), max)
@@ -697,7 +709,15 @@ export const GymHandlers = GymToolkit.toLayer(
           }),
         ),
       log_food: ({ day, ...food }) =>
-        run(Effect.map(Nutrition.logFood(day, food, "ai"), (entry) => ({ saved: true, id: entry.id }))),
+        run(
+          Effect.gen(function* () {
+            const entry = yield* Nutrition.logFood(day, food, "ai")
+            const { days, targets } = yield* Nutrition.getNutrition(day, day)
+            const total = totalsOn(days)
+
+            return { saved: true, id: entry.id, day, total, targets, caloriesLeft: targets.calories === null ? null : Math.round(targets.calories - total.calories) }
+          }),
+        ),
       delete_food: ({ foodId }) => run(Effect.as(Nutrition.deleteFood(foodId), { removed: true })),
       get_health_metrics: ({ days }) =>
         run(

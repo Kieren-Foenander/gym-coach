@@ -50,6 +50,9 @@ export const TABS = ["today", "plan", "exercises", "history", "settings"] as con
 
 export type Tab = (typeof TABS)[number]
 
+/** Whether there is anything left of the day's calories. */
+export const FOOD_STATES = { left: "left", over: "over", noTarget: "no-target" } as const
+
 export const testIds = {
   nav: {
     tab: keyed<Tab>("nav.tab"),
@@ -71,6 +74,8 @@ export const testIds = {
     submit: "signup.submit",
   },
   today: {
+    /** What is left to eat; `data-state` is one of FOOD_STATES, and `data-value` the calories left (below zero is over), or eaten when there is no target. */
+    food: "today.food",
     weekCard: "today.week-card",
     /** One day of this week, keyed by its date. */
     weekDay: (time: number) => `today.week-day:${dayKey(time)}`,

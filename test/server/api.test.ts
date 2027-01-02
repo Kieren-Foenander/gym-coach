@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { HEALTH_METRICS } from "~/domain/health"
 import { PLAN_TEMPLATES } from "~/domain/templates"
 import { makeServer, seedHistory, type TestServer } from "./harness"
+import { mcpFor } from "./mcp-client"
 
 /** The JSON API as the native app uses it: status codes, sign-in, and what the calls do to the data. */
 
@@ -289,6 +290,21 @@ describe("the next plan day", () => {
 })
 
 describe("food and Health", () => {
+  it("tells the coach what is left of the day after logging food", async () => {
+    const me = await server.signUp()
+    const day = "2026-11-18"
+    const before = await mcpFor(server, me.email)
+
+    expect(await before("log_food", { day, description: "Toast", calories: 200 })).toMatchObject({ saved: true, total: { calories: 200 }, caloriesLeft: null })
+    await me.call("updateProfile", { calorieTarget: 1600 })
+    // The account is read again for each request, as the Worker does.
+    const mcp = await mcpFor(server, me.email)
+
+    expect(await mcp("log_food", { day, description: "Todd's stir fry, 380 g", calories: 928, protein: 61 })).toMatchObject({ total: { calories: 1128 }, caloriesLeft: 472 })
+    // Another day's food is not in it.
+    expect(await mcp("log_food", { day: "2026-11-19", description: "Cake", calories: 1700 })).toMatchObject({ total: { calories: 1700 }, caloriesLeft: -100 })
+  })
+
   it("adds a day's food up against the targets", async () => {
     const me = await server.signUp()
     const day = "2026-11-18"

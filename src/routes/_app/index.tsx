@@ -2,7 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronIcon, FlameIcon } from "~/components/icons"
 import { GoalCard } from "~/components/goals"
 import { MiniCard } from "~/components/minis"
-import { NutritionCard } from "~/components/nutrition"
+import { FoodToday } from "~/components/nutrition"
 import { DayRings } from "~/components/rings"
 import { miniSessions } from "~/domain/minis"
 import { Button, buttonClass, Card, cardClass, ErrorNote, PageTitle, SectionTitle, useAction, useNow } from "~/components/ui"
@@ -53,6 +53,13 @@ function TodayPage() {
       <PageTitle eyebrow={now === null ? "" : longDay.format(now)}>Hi {user.displayName}</PageTitle>
       <ErrorNote message={error} />
 
+      <FoodToday
+        day={now === null ? undefined : nutrition.days.find((item) => item.day === localDay(now))}
+        entries={now === null ? [] : nutrition.entries.filter((entry) => entry.day === localDay(now))}
+        targets={nutrition.targets}
+      />
+
+      <SectionTitle>Training</SectionTitle>
       <WeekCard activity={[...activity, ...miniSessions(minis.metDays)]} goals={activeGoals(user.streakGoals)} now={now} unit={user.unit} />
 
       {today.activeWorkout ? (
@@ -140,11 +147,6 @@ function TodayPage() {
       <GoalCard goals={goals} today={now === null ? null : localDay(now)} unit={user.unit} />
 
       <MiniCard day={now === null ? undefined : minis.days.find((item) => item.day === localDay(now))} />
-
-      <NutritionCard
-        day={now === null ? undefined : nutrition.days.find((item) => item.day === localDay(now))}
-        targets={nutrition.targets}
-      />
 
       {today.plan ? null : (
         <Hero eyebrow="Get started" title="No plan yet">
